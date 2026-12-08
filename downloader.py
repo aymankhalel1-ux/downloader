@@ -1,5 +1,6 @@
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -79,6 +80,7 @@ class DownloadManagerApp:
         self.path_label.pack(side="left", padx=(0, 10), fill="x", expand=True)
 
         ttk.Button(path_frame, text="تغيير المسار", command=self.choose_directory).pack(side="right")
+        ttk.Button(path_frame, text="📂 فتح المجلد", command=self.open_save_folder).pack(side="right", padx=(0, 5))
 
         # شريط التقدم والحالة
         progress_frame = ttk.LabelFrame(self.root, text="حالة التحميل", padding=10)
@@ -117,6 +119,22 @@ class DownloadManagerApp:
     def _on_paste_key(self, event):
         self.paste_url()
         return "break"
+
+    def open_save_folder(self):
+        """يفتح مجلد التحميل في مستكشف الملفات — زي IDM."""
+        folder = self.save_path
+        if not os.path.isdir(folder):
+            messagebox.showwarning("تنبيه", f"المجلد غير موجود:\n{folder}")
+            return
+        try:
+            if os.name == "nt":
+                os.startfile(folder)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", folder])
+            else:
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as e:
+            messagebox.showerror("خطأ", f"تعذر فتح المجلد:\n{e}")
 
     def is_youtube_url(self, url):
         return "youtube.com" in url or "youtu.be" in url
