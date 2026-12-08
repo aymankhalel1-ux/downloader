@@ -96,6 +96,22 @@ class DownloadManagerApp:
         self.download_btn = ttk.Button(self.root, text="بدء التحميل", command=self.start_download)
         self.download_btn.pack(pady=10, ipadx=20, ipady=5)
 
+        # زر "عن البرنامج" + سطر المطوّر — زي بطاقة About في تطبيق العربية
+        ttk.Button(self.root, text="ℹ️ عن البرنامج", command=self.show_about).pack(pady=(0, 2))
+        ttk.Label(self.root, text="المطوّر: أيمن خليل — aymankhalel@hotmail.com").pack(pady=(0, 10))
+
+    def show_about(self):
+        """نافذة تعريف بالبرنامج والمطوّر."""
+        messagebox.showinfo(
+            "عن البرنامج",
+            "Mini IDM — مدير التحميلات\n"
+            "الإصدار 1.0\n\n"
+            "المطوّر: أيمن خليل\n"
+            "البريد الإلكتروني:\n"
+            "aymankhalel@hotmail.com\n"
+            "aymankhalel1@gmail.com",
+        )
+
     def choose_directory(self):
         folder = filedialog.askdirectory(initialdir=self.save_path)
         if folder:
