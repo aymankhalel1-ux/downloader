@@ -1,5 +1,6 @@
 # Build outputs — do not commit
 ffmpeg.exe
+ffmpeg
 build/
 dist/
 installer/

@@ -9,9 +9,12 @@ import os
 
 block_cipher = None
 
+# Bundle ffmpeg if present: ffmpeg.exe on Windows, ffmpeg on Linux/macOS
 ffmpeg_binaries = []
-if os.path.exists(os.path.join(os.getcwd(), 'ffmpeg.exe')):
-    ffmpeg_binaries = [('ffmpeg.exe', '.')]
+for _ffmpeg_name in ('ffmpeg.exe', 'ffmpeg'):
+    if os.path.exists(os.path.join(os.getcwd(), _ffmpeg_name)):
+        ffmpeg_binaries = [(_ffmpeg_name, '.')]
+        break
 
 a = Analysis(
     ['downloader.py'],
