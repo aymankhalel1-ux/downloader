@@ -46,7 +46,7 @@ class DownloadManagerApp:
 
     def _build_ui(self):
         # إطار الرابط
-        url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (مباشر أو يوتيوب)", padding=10)
+        url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (فيديو أو ملف مباشر)", padding=10)
         url_frame.pack(fill="x", padx=15, pady=10)
 
         self.url_entry = ttk.Entry(url_frame, width=55)
@@ -66,7 +66,7 @@ class DownloadManagerApp:
         quality_frame = ttk.Frame(self.root, padding=(15, 5))
         quality_frame.pack(fill="x")
 
-        ttk.Label(quality_frame, text="الجودة (لليوتيوب):").pack(side="left", padx=(0, 10))
+        ttk.Label(quality_frame, text="الجودة (للفيديو):").pack(side="left", padx=(0, 10))
         self.quality_combo = ttk.Combobox(quality_frame, state="readonly", width=35)
         self.quality_combo.set("اختر الجودة بعد جلبها (أو اتركه للروابط المباشرة)")
         self.quality_combo.pack(side="left", fill="x", expand=True)
@@ -139,26 +139,57 @@ class DownloadManagerApp:
     def is_youtube_url(self, url):
         return "youtube.com" in url or "youtu.be" in url
 
+    # امتدادات الملفات المباشرة — الروابط دي تنزل بالتحميل المتعدد مش بأداة الفيديو
+    DIRECT_EXTS = (".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov", ".zip", ".rar", ".7z",
+                   ".exe", ".msi", ".apk", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+                   ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".gif", ".iso", ".tar", ".gz")
+
+    def _looks_like_direct_file(self, url):
+        path = url.split("?")[0].split("#")[0].lower()
+        return path.endswith(self.DIRECT_EXTS)
+
+    def _probe_media(self, url):
+        """يفحص الرابط بأداة الفيديو: يرجع معلومات الفيديو لو الموقع مدعوم، وإلا None."""
+        try:
+            ydl_opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+                        "socket_timeout": 20}
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            if info and info.get("formats"):
+                return info
+        except Exception:
+            pass
+        return None
+
+    def _download_auto(self, url):
+        """يختار طريقة التحميل لوحده: فيديو (أي موقع مدعوم) أو ملف مباشر."""
+        if self._looks_like_direct_file(url):
+            self._download_direct_file(url)
+        elif self.is_youtube_url(url) or self._probe_media(url):
+            self._download_media(url)
+        else:
+            self._download_direct_file(url)
+
     def update_status(self, text, progress=None):
         self.root.after(0, lambda: self.status_label.config(text=text))
         if progress is not None:
             self.root.after(0, lambda: self.progress_bar.config(value=progress))
 
-    # --- جلب جودات اليوتيوب ---
+    # --- جلب الجودات (أي موقع فيديو مدعوم) ---
     def start_fetch_qualities(self):
         url = self.url_entry.get().strip()
         if not url:
             messagebox.showwarning("تنبيه", "الرجاء إدخال الرابط أولاً.")
             return
-        if not self.is_youtube_url(url):
-            messagebox.showinfo("معلومة", "هذا رابط مباشر، يمكنك الضغط على (بدء التحميل) مباشرة.")
+        if self._looks_like_direct_file(url):
+            messagebox.showinfo("معلومة", "هذا رابط ملف مباشر، يمكنك الضغط على (بدء التحميل) مباشرة.")
             return
 
         self.fetch_btn.config(state="disabled")
-        self.update_status("جاري جلب الجودات المتاحة من يوتيوب...", 0)
-        threading.Thread(target=self._fetch_youtube_qualities, args=(url,), daemon=True).start()
+        self.update_status("جاري جلب الجودات المتاحة...", 0)
+        threading.Thread(target=self._fetch_media_qualities, args=(url,), daemon=True).start()
 
-    def _fetch_youtube_qualities(self, url):
+    def _fetch_media_qualities(self, url):
         try:
             ydl_opts = {"quiet": True, "no_warnings": True}
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -211,12 +242,9 @@ class DownloadManagerApp:
         self.download_btn.config(state="disabled")
         self.update_status("جاري بدء التحميل...", 0)
 
-        if self.is_youtube_url(url):
-            threading.Thread(target=self._download_youtube, args=(url,), daemon=True).start()
-        else:
-            threading.Thread(target=self._download_direct_file, args=(url,), daemon=True).start()
+        threading.Thread(target=self._download_auto, args=(url,), daemon=True).start()
 
-    def _download_youtube(self, url):
+    def _download_media(self, url):
         selected_label = self.quality_combo.get()
         ffmpeg_path = _find_ffmpeg()
 
