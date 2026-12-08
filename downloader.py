@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from concurrent.futures import ThreadPoolExecutor
@@ -41,6 +42,9 @@ class DownloadManagerApp:
 
         self.save_path = os.path.join(os.path.expanduser("~"), "Downloads")
         self.available_qualities = {}
+        # تتبّع مرحلة الدمج عشان نوري الوقت اللي مرّ فيها
+        self._merging = False
+        self._merge_start = 0
 
         self._build_ui()
 
@@ -273,7 +277,11 @@ class DownloadManagerApp:
                     speed = d.get("_speed_str", "")
                     self.update_status(f"جاري التحميل: {percent:.1f}% | السرعة: {speed}", percent)
             elif d["status"] == "finished":
+                # بدأ الدمج: شغّل عدّاد يوري الوقت اللي مرّ عشان الشاشة متبانش واقفة
+                self._merging = True
+                self._merge_start = time.time()
                 self.update_status("جاري المعالجة ودمج الصوت والصورة...", 100)
+                threading.Thread(target=self._merge_status_loop, daemon=True).start()
 
         try:
             if ffmpeg_path:
@@ -289,9 +297,10 @@ class DownloadManagerApp:
                     "merge_output_format": "mp4",
                     "concurrent_fragment_downloads": 8,
                     "ffmpeg_location": ffmpeg_path,
-                    # إجبار FFmpeg على تحويل الصوت إلى AAC المتوافق مع ويندوز دائماً
+                    # الدمج بنسخ المسارات زي ما هي (من غير تحويل الصوت) — أسرع بكتير،
+                    # والصوت أصلاً AAC (m4a) في أغلب فيديوهات يوتيوب
                     "postprocessor_args": {
-                        "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+                        "merger": ["-c:v", "copy", "-c:a", "copy"]
                     },
                     "quiet": True,
                 }
@@ -328,7 +337,15 @@ class DownloadManagerApp:
             self.update_status("فشل التحميل")
             self.root.after(0, lambda: messagebox.showerror("خطأ", f"فشل تحميل الفيديو:\n{e}"))
         finally:
+            self._merging = False
             self.root.after(0, lambda: self.download_btn.config(state="normal"))
+
+    def _merge_status_loop(self):
+        """يحدّث سطر الحالة كل ثانيتين بوقت الدمج المنقضي لحد ما الدمج يخلص."""
+        while self._merging:
+            elapsed = int(time.time() - self._merge_start)
+            self.update_status(f"جاري دمج الصوت والصورة... (مرّت {elapsed} ثانية)", 100)
+            time.sleep(2)
 
     def _download_direct_file(self, url, num_threads=8):
         try:
