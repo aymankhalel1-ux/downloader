@@ -1,0 +1,7 @@
+# Build outputs — do not commit
+ffmpeg.exe
+build/
+dist/
+installer/
+__pycache__/
+*.pyc
