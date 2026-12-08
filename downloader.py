@@ -272,16 +272,29 @@ class DownloadManagerApp:
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 downloaded = d.get("downloaded_bytes", 0)
+                # الفيديو والصوت بينزلوا ملفين ورا بعض — نوري اللي بينزل دلوقتي باسمه
+                info = d.get("info_dict") or {}
+                kind = "الصوت" if info.get("vcodec") == "none" else "الفيديو"
                 if total > 0:
                     percent = (downloaded / total) * 100
                     speed = d.get("_speed_str", "")
-                    self.update_status(f"جاري التحميل: {percent:.1f}% | السرعة: {speed}", percent)
+                    self.update_status(f"جاري تحميل {kind}: {percent:.1f}% | السرعة: {speed}", percent)
             elif d["status"] == "finished":
-                # بدأ الدمج: شغّل عدّاد يوري الوقت اللي مرّ عشان الشاشة متبانش واقفة
-                self._merging = True
-                self._merge_start = time.time()
-                self.update_status("جاري المعالجة ودمج الصوت والصورة...", 100)
-                threading.Thread(target=self._merge_status_loop, daemon=True).start()
+                # ملحوظة مهمة: دي بتتنده بعد كل ملف لوحده (الفيديو الأول وبعدين الصوت)،
+                # مش معناها إن الدمج بدأ — فمنعملش حاجة هنا، والدمج الحقيقي
+                # بيتعرف من pp_hook لما الـ Merger يبدأ فعلاً.
+                pass
+
+        def pp_hook(d):
+            """يتنده لما معالج ما بعد التحميل يبدأ/يخلص — الدمج الحقيقي بس."""
+            if d.get("postprocessor") == "Merger":
+                if d.get("status") == "started":
+                    self._merging = True
+                    self._merge_start = time.time()
+                    self.update_status("جاري دمج الصوت والصورة...", 100)
+                    threading.Thread(target=self._merge_status_loop, daemon=True).start()
+                elif d.get("status") == "finished":
+                    self._merging = False
 
         try:
             if ffmpeg_path:
@@ -294,6 +307,7 @@ class DownloadManagerApp:
                     "format": format_code,
                     "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
                     "progress_hooks": [progress_hook],
+                    "postprocessor_hooks": [pp_hook],
                     "merge_output_format": "mp4",
                     "concurrent_fragment_downloads": 8,
                     "ffmpeg_location": ffmpeg_path,
