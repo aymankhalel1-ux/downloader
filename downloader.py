@@ -1,0 +1,275 @@
+import os
+import threading
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox
+from concurrent.futures import ThreadPoolExecutor
+import requests
+import yt_dlp
+
+
+class DownloadManagerApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("مدير التحميلات - Mini IDM")
+        self.root.geometry("600x380")
+        self.root.resizable(False, False)
+
+        self.save_path = os.path.join(os.path.expanduser("~"), "Downloads")
+        self.available_qualities = {}
+
+        self._build_ui()
+
+    def _build_ui(self):
+        # إطار الرابط
+        url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (مباشر أو يوتيوب)", padding=10)
+        url_frame.pack(fill="x", padx=15, pady=10)
+
+        self.url_entry = ttk.Entry(url_frame, width=55)
+        self.url_entry.pack(side="left", padx=(0, 10), expand=True, fill="x")
+
+        self.fetch_btn = ttk.Button(url_frame, text="جلب الجودات", command=self.start_fetch_qualities)
+        self.fetch_btn.pack(side="right")
+
+        # إطار اختيار الجودة (لليوتيوب)
+        quality_frame = ttk.Frame(self.root, padding=(15, 5))
+        quality_frame.pack(fill="x")
+
+        ttk.Label(quality_frame, text="الجودة (لليوتيوب):").pack(side="left", padx=(0, 10))
+        self.quality_combo = ttk.Combobox(quality_frame, state="readonly", width=35)
+        self.quality_combo.set("اختر الجودة بعد جلبها (أو اتركه للروابط المباشرة)")
+        self.quality_combo.pack(side="left", fill="x", expand=True)
+
+        # إطار مسار الحفظ
+        path_frame = ttk.Frame(self.root, padding=(15, 10))
+        path_frame.pack(fill="x")
+
+        ttk.Label(path_frame, text="مسار الحفظ:").pack(side="left", padx=(0, 10))
+        self.path_label = ttk.Label(path_frame, text=self.save_path, relief="sunken", width=42)
+        self.path_label.pack(side="left", padx=(0, 10), fill="x", expand=True)
+
+        ttk.Button(path_frame, text="تغيير المسار", command=self.choose_directory).pack(side="right")
+
+        # شريط التقدم والحالة
+        progress_frame = ttk.LabelFrame(self.root, text="حالة التحميل", padding=10)
+        progress_frame.pack(fill="x", padx=15, pady=10)
+
+        self.progress_bar = ttk.Progressbar(progress_frame, orient="horizontal", length=540, mode="determinate")
+        self.progress_bar.pack(pady=5)
+
+        self.status_label = ttk.Label(progress_frame, text="جاهز للتحميل")
+        self.status_label.pack()
+
+        # زر التحميل
+        self.download_btn = ttk.Button(self.root, text="بدء التحميل", command=self.start_download)
+        self.download_btn.pack(pady=10, ipadx=20, ipady=5)
+
+    def choose_directory(self):
+        folder = filedialog.askdirectory(initialdir=self.save_path)
+        if folder:
+            self.save_path = folder
+            self.path_label.config(text=self.save_path)
+
+    def is_youtube_url(self, url):
+        return "youtube.com" in url or "youtu.be" in url
+
+    def update_status(self, text, progress=None):
+        self.root.after(0, lambda: self.status_label.config(text=text))
+        if progress is not None:
+            self.root.after(0, lambda: self.progress_bar.config(value=progress))
+
+    # --- جلب جودات اليوتيوب ---
+    def start_fetch_qualities(self):
+        url = self.url_entry.get().strip()
+        if not url:
+            messagebox.showwarning("تنبيه", "الرجاء إدخال الرابط أولاً.")
+            return
+        if not self.is_youtube_url(url):
+            messagebox.showinfo("معلومة", "هذا رابط مباشر، يمكنك الضغط على (بدء التحميل) مباشرة.")
+            return
+
+        self.fetch_btn.config(state="disabled")
+        self.update_status("جاري جلب الجودات المتاحة من يوتيوب...", 0)
+        threading.Thread(target=self._fetch_youtube_qualities, args=(url,), daemon=True).start()
+
+    def _fetch_youtube_qualities(self, url):
+        try:
+            ydl_opts = {"quiet": True, "no_warnings": True}
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+                formats = info.get("formats", [])
+
+            heights = set()
+            for f in formats:
+                if f.get("vcodec") != "none" and f.get("height"):
+                    heights.add(f["height"])
+
+            sorted_heights = sorted(heights, reverse=True)
+            self.available_qualities.clear()
+            options = []
+
+            for h in sorted_heights:
+                label = f"فيديو - {h}p"
+                # اختيار صيغة فيديو وصوت متوافقة مع مشغل ويندوز وجميع الأجهزة
+                self.available_qualities[label] = (
+                    f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
+                    f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+                    f"bestvideo[height<={h}]+bestaudio/best[height<={h}]"
+                )
+                options.append(label)
+
+            self.available_qualities["صوت فقط (أفضل جودة)"] = "bestaudio[ext=m4a]/bestaudio/best"
+            options.append("صوت فقط (أفضل جودة)")
+
+            def update_combo():
+                self.quality_combo["values"] = options
+                if options:
+                    self.quality_combo.current(0)
+                self.fetch_btn.config(state="normal")
+                self.update_status(f"تم جلب الجودات للفيديو: {info.get('title', '')[:45]}...")
+
+            self.root.after(0, update_combo)
+
+        except Exception as e:
+            self.root.after(0, lambda: self.fetch_btn.config(state="normal"))
+            self.update_status("فشل في جلب الجودات")
+            self.root.after(0, lambda: messagebox.showerror("خطأ", f"حدث خطأ أثناء جلب الجودات:\n{e}"))
+
+    # --- بدء التحميل ---
+    def start_download(self):
+        url = self.url_entry.get().strip()
+        if not url:
+            messagebox.showwarning("تنبيه", "الرجاء إدخال رابط التحميل.")
+            return
+
+        self.download_btn.config(state="disabled")
+        self.update_status("جاري بدء التحميل...", 0)
+
+        if self.is_youtube_url(url):
+            threading.Thread(target=self._download_youtube, args=(url,), daemon=True).start()
+        else:
+            threading.Thread(target=self._download_direct_file, args=(url,), daemon=True).start()
+
+    def _download_youtube(self, url):
+        selected_label = self.quality_combo.get()
+        format_code = self.available_qualities.get(
+            selected_label,
+            "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
+        )
+
+        def progress_hook(d):
+            if d["status"] == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                downloaded = d.get("downloaded_bytes", 0)
+                if total > 0:
+                    percent = (downloaded / total) * 100
+                    speed = d.get("_speed_str", "")
+                    self.update_status(f"جاري التحميل: {percent:.1f}% | السرعة: {speed}", percent)
+            elif d["status"] == "finished":
+                self.update_status("جاري المعالجة ودمج الصوت والصورة...", 100)
+
+        ydl_opts = {
+            "format": format_code,
+            "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
+            "progress_hooks": [progress_hook],
+            "merge_output_format": "mp4",
+            "concurrent_fragment_downloads": 8,
+            # إجبار FFmpeg على تحويل الصوت إلى AAC المتوافق مع ويندوز دائماً
+            "postprocessor_args": {
+                "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+            },
+            "quiet": True,
+        }
+
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([url])
+            self.update_status("تم التحميل بنجاح!", 100)
+            self.root.after(0, lambda: messagebox.showinfo("نجاح", "تم تحميل الفيديو بنجاح!"))
+        except Exception as e:
+            self.update_status("فشل التحميل")
+            self.root.after(0, lambda: messagebox.showerror("خطأ", f"فشل تحميل الفيديو:\n{e}"))
+        finally:
+            self.root.after(0, lambda: self.download_btn.config(state="normal"))
+
+    def _download_direct_file(self, url, num_threads=8):
+        try:
+            head = requests.head(url, allow_redirects=True, timeout=15)
+            total_size = int(head.headers.get("content-length", 0))
+            accept_ranges = head.headers.get("accept-ranges", "").lower()
+
+            filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
+            filepath = os.path.join(self.save_path, filename)
+
+            if accept_ranges != "bytes" or total_size < 1024 * 1024:
+                self._download_single_thread(url, filepath)
+                return
+
+            with open(filepath, "wb") as f:
+                f.truncate(total_size)
+
+            downloaded_size = 0
+            lock = threading.Lock()
+            chunk_size = total_size // num_threads
+
+            def download_part(start, end):
+                nonlocal downloaded_size
+                headers = {"Range": f"bytes={start}-{end}"}
+                response = requests.get(url, headers=headers, stream=True, timeout=20)
+                response.raise_for_status()
+
+                with open(filepath, "r+b") as f:
+                    f.seek(start)
+                    for data in response.iter_content(chunk_size=16384):
+                        if data:
+                            f.write(data)
+                            with lock:
+                                downloaded_size += len(data)
+                                percent = (downloaded_size / total_size) * 100
+                                self.update_status(
+                                    f"تحميل متعدد ({num_threads} أجزاء): {percent:.1f}% "
+                                    f"({downloaded_size // 1024} KB / {total_size // 1024} KB)",
+                                    percent,
+                                )
+
+            with ThreadPoolExecutor(max_workers=num_threads) as executor:
+                futures = []
+                for i in range(num_threads):
+                    start = i * chunk_size
+                    end = total_size - 1 if i == num_threads - 1 else (start + chunk_size - 1)
+                    futures.append(executor.submit(download_part, start, end))
+
+                for future in futures:
+                    future.result()
+
+            self.update_status("تم التحميل بنجاح!", 100)
+            self.root.after(0, lambda: messagebox.showinfo("نجاح", f"تم حفظ الملف في:\n{filepath}"))
+
+        except Exception as e:
+            self.update_status("فشل التحميل")
+            self.root.after(0, lambda: messagebox.showerror("خطأ", f"حدث خطأ أثناء التحميل:\n{e}"))
+        finally:
+            self.root.after(0, lambda: self.download_btn.config(state="normal"))
+
+    def _download_single_thread(self, url, filepath):
+        response = requests.get(url, stream=True, timeout=15)
+        response.raise_for_status()
+        total_size = int(response.headers.get("content-length", 0))
+        downloaded_size = 0
+
+        with open(filepath, "wb") as file:
+            for chunk in response.iter_content(chunk_size=8192):
+                if chunk:
+                    file.write(chunk)
+                    downloaded_size += len(chunk)
+                    if total_size > 0:
+                        percent = (downloaded_size / total_size) * 100
+                        self.update_status(f"جاري التحميل: {percent:.1f}%", percent)
+
+        self.update_status("تم التحميل بنجاح!", 100)
+        self.root.after(0, lambda: messagebox.showinfo("نجاح", f"تم حفظ الملف في:\n{filepath}"))
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = DownloadManagerApp(root)
+    root.mainloop()
