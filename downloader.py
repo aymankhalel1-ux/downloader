@@ -50,9 +50,16 @@ class DownloadManagerApp:
 
         self.url_entry = ttk.Entry(url_frame, width=55)
         self.url_entry.pack(side="left", padx=(0, 10), expand=True, fill="x")
+        # Ctrl+V ممكن ما يشتغلش لما الكيبورد يكون عربي، فبنربطه يدوياً
+        self.url_entry.bind("<Control-v>", self._on_paste_key)
+        self.url_entry.bind("<Control-V>", self._on_paste_key)
 
         self.fetch_btn = ttk.Button(url_frame, text="جلب الجودات", command=self.start_fetch_qualities)
         self.fetch_btn.pack(side="right")
+
+        # زر لصق: بديل مضمون لـ Ctrl+V في أي لغة كيبورد
+        self.paste_btn = ttk.Button(url_frame, text="📋 لصق", command=self.paste_url)
+        self.paste_btn.pack(side="right", padx=(0, 5))
 
         # إطار اختيار الجودة (لليوتيوب)
         quality_frame = ttk.Frame(self.root, padding=(15, 5))
@@ -92,6 +99,24 @@ class DownloadManagerApp:
         if folder:
             self.save_path = folder
             self.path_label.config(text=self.save_path)
+
+    def paste_url(self):
+        """يلصق الرابط المنسوخ في خانة الرابط.
+        بديل مضمون لـ Ctrl+V اللي ممكن ما يشتغلش لما الكيبورد يكون عربي."""
+        try:
+            text = self.root.clipboard_get()
+        except Exception:
+            text = ""
+        text = (text or "").strip()
+        if not text:
+            messagebox.showwarning("تنبيه", "الحافظة فاضية أو مفيش نص منسوخ.")
+            return
+        self.url_entry.delete(0, tk.END)
+        self.url_entry.insert(0, text)
+
+    def _on_paste_key(self, event):
+        self.paste_url()
+        return "break"
 
     def is_youtube_url(self, url):
         return "youtube.com" in url or "youtu.be" in url
