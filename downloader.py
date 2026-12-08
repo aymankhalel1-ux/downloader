@@ -1,10 +1,34 @@
 import os
+import shutil
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from concurrent.futures import ThreadPoolExecutor
 import requests
 import yt_dlp
+
+
+def _find_ffmpeg():
+    """يلاقي ffmpeg: من النظام أولاً، ولو مش موجود يدور جنب البرنامج/الـ exe
+    أو جوه مجلد PyInstaller (عشان النسخة المحزومة exe تشتغل من غير تثبيت)."""
+    p = shutil.which("ffmpeg")
+    if p:
+        return p
+    exe_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    # جنب الملف التنفيذي / السكربت
+    base = os.path.dirname(sys.executable if getattr(sys, "frozen", False)
+                           else os.path.abspath(__file__))
+    cand = os.path.join(base, exe_name)
+    if os.path.isfile(cand):
+        return cand
+    # جوه حزمة PyInstaller
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        cand = os.path.join(meipass, exe_name)
+        if os.path.isfile(cand):
+            return cand
+    return None
 
 
 class DownloadManagerApp:
@@ -151,10 +175,7 @@ class DownloadManagerApp:
 
     def _download_youtube(self, url):
         selected_label = self.quality_combo.get()
-        format_code = self.available_qualities.get(
-            selected_label,
-            "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
-        )
+        ffmpeg_path = _find_ffmpeg()
 
         def progress_hook(d):
             if d["status"] == "downloading":
@@ -167,22 +188,53 @@ class DownloadManagerApp:
             elif d["status"] == "finished":
                 self.update_status("جاري المعالجة ودمج الصوت والصورة...", 100)
 
-        ydl_opts = {
-            "format": format_code,
-            "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
-            "progress_hooks": [progress_hook],
-            "merge_output_format": "mp4",
-            "concurrent_fragment_downloads": 8,
-            # إجبار FFmpeg على تحويل الصوت إلى AAC المتوافق مع ويندوز دائماً
-            "postprocessor_args": {
-                "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
-            },
-            "quiet": True,
-        }
-
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
+            if ffmpeg_path:
+                # المسار العادي: فيديو وصوت منفصلين ثم دمج بـ ffmpeg (مثبّت أو مضمّن مع البرنامج)
+                format_code = self.available_qualities.get(
+                    selected_label,
+                    "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
+                )
+                ydl_opts = {
+                    "format": format_code,
+                    "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
+                    "progress_hooks": [progress_hook],
+                    "merge_output_format": "mp4",
+                    "concurrent_fragment_downloads": 8,
+                    "ffmpeg_location": ffmpeg_path,
+                    # إجبار FFmpeg على تحويل الصوت إلى AAC المتوافق مع ويندوز دائماً
+                    "postprocessor_args": {
+                        "merger": ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+                    },
+                    "quiet": True,
+                }
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([url])
+            else:
+                # مفيش ffmpeg: جرّب النسخة الجاهزة (صوت+صورة في ملف واحد) بدون دمج
+                if selected_label.startswith("صوت فقط"):
+                    ready_format = "bestaudio[ext=m4a]/bestaudio/best"
+                else:
+                    height = 720
+                    try:
+                        height = int(selected_label.split("-")[1].strip().replace("p", ""))
+                    except Exception:
+                        height = 720
+                    ready_format = f"best[height<={height}][ext=mp4]/best[height<={height}]/best"
+                ydl_opts = {
+                    "format": ready_format,
+                    "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
+                    "progress_hooks": [progress_hook],
+                    "quiet": True,
+                }
+                try:
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                        ydl.download([url])
+                except Exception:
+                    raise RuntimeError(
+                        "مفيش ffmpeg مثبّت، والفيديو ده مفيهوش نسخة جاهزة (صوت+صورة مع بعض).\n"
+                        "ثبّت ffmpeg بالأمر: winget install Gyan.FFmpeg"
+                    )
             self.update_status("تم التحميل بنجاح!", 100)
             self.root.after(0, lambda: messagebox.showinfo("نجاح", "تم تحميل الفيديو بنجاح!"))
         except Exception as e:
@@ -215,6 +267,9 @@ class DownloadManagerApp:
                 nonlocal downloaded_size
                 headers = {"Range": f"bytes={start}-{end}"}
                 response = requests.get(url, headers=headers, stream=True, timeout=20)
+                if response.status_code != 206:
+                    # السيرفر تجاهل طلب الـ Range وبعت الملف كامل — نوقف ونحوّل للتحميل العادي
+                    raise RuntimeError("no-range")
                 response.raise_for_status()
 
                 with open(filepath, "r+b") as f:
@@ -231,15 +286,22 @@ class DownloadManagerApp:
                                     percent,
                                 )
 
-            with ThreadPoolExecutor(max_workers=num_threads) as executor:
-                futures = []
-                for i in range(num_threads):
-                    start = i * chunk_size
-                    end = total_size - 1 if i == num_threads - 1 else (start + chunk_size - 1)
-                    futures.append(executor.submit(download_part, start, end))
+            try:
+                with ThreadPoolExecutor(max_workers=num_threads) as executor:
+                    futures = []
+                    for i in range(num_threads):
+                        start = i * chunk_size
+                        end = total_size - 1 if i == num_threads - 1 else (start + chunk_size - 1)
+                        futures.append(executor.submit(download_part, start, end))
 
-                for future in futures:
-                    future.result()
+                    for future in futures:
+                        future.result()
+            except RuntimeError as e:
+                if str(e) == "no-range":
+                    self.update_status("السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...", 0)
+                    self._download_single_thread(url, filepath)
+                    return
+                raise
 
             self.update_status("تم التحميل بنجاح!", 100)
             self.root.after(0, lambda: messagebox.showinfo("نجاح", f"تم حفظ الملف في:\n{filepath}"))
