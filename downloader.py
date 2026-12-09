@@ -447,7 +447,8 @@ class DownloadManagerApp:
         # من غير تحديد: يوقف التحميل الشغال حالياً
         job = self._selected_job() or self._active_job
         if not job:
-            self.update_status("مفيش تحميل شغال دلوقتي عشان يتوقف", None)
+            # مفيش تحميل شغال — نصفّر الشريط عشان مايبانش إن فيه تحميل ماشي
+            self.update_status("مفيش تحميل شغال دلوقتي عشان يتوقف", 0)
             return
         if job["status"] == "downloading":
             job["pause_event"].set()
@@ -469,7 +470,8 @@ class DownloadManagerApp:
                         job = j
                         break
         if not job:
-            self.update_status("مفيش تحميل متوقف عشان يكمّل", None)
+            # مفيش تحميل متوقف — نصفّر الشريط عشان مايبانش إن فيه تحميل ماشي
+            self.update_status("مفيش تحميل متوقف عشان يكمّل", 0)
             return
         if job["status"] in ("paused", "failed"):
             job["attempts"] = 0
