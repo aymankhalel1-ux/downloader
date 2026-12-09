@@ -485,8 +485,12 @@ class DownloadManagerApp:
         self.resume_selected()
 
     def delete_selected(self):
-        job = self._selected_job()
+        # من غير تحديد: يحذف التحميل الشغال حالياً، ولو مفيش يطلب تحديد صف
+        job = self._selected_job() or self._active_job
         if not job:
+            if not self.queue_visible:
+                self.toggle_queue()
+            self.update_status("حدد التحميل من القايمة الأول وبعدين دوس حذف", 0)
             return
         job["removed"] = True
         if job["status"] == "downloading":
@@ -494,12 +498,19 @@ class DownloadManagerApp:
         with self._queue_lock:
             self.jobs = [j for j in self.jobs if j is not job]
         self._refresh_queue_ui()
+        self.update_status("تم حذف التحميل من القايمة", 0)
 
     def clear_finished(self):
         with self._queue_lock:
+            before = len(self.jobs)
             self.jobs = [j for j in self.jobs
                          if j["status"] not in ("done", "failed")]
+            removed = before - len(self.jobs)
         self._refresh_queue_ui()
+        if removed:
+            self.update_status(f"تم مسح {removed} من التحميلات المكتملة", 0)
+        else:
+            self.update_status("مفيش تحميلات مكتملة أو فاشلة عشان تتمسح", 0)
 
     # --- جلب الجودات (أي موقع فيديو مدعوم) ---
     def start_fetch_qualities(self):
