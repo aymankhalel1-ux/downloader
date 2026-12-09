@@ -33,18 +33,34 @@ def _find_ffmpeg():
     return None
 
 
+class _Paused(Exception):
+    """يتقال لما المستخدم يوقف التحميل مؤقتاً — مش خطأ، والملفات الجزئية بتفضل
+    عشان الاستئناف يكمّل من مكان ما وقف."""
+
+
 class DownloadManagerApp:
     def __init__(self, root):
         self.root = root
         self.root.title("مدير التحميلات - Mini IDM")
-        self.root.geometry("600x380")
-        self.root.resizable(False, False)
+        self.root.geometry("700x620")
+        self.root.resizable(True, True)
 
         self.save_path = os.path.join(os.path.expanduser("~"), "Downloads")
         self.available_qualities = {}
         # تتبّع مرحلة الدمج عشان نوري الوقت اللي مرّ فيها
         self._merging = False
         self._merge_start = 0
+
+        # طابور التحميلات: قائمة مهام + عامل خلفي بينزّلها واحدة ورا التانية
+        self.jobs = []
+        self._job_counter = 0
+        self._active_job = None
+        self._queue_lock = threading.Lock()
+        self._ui_refresh_pending = False
+        self._clipboard_monitor = False
+        self._last_clipboard = ""
+        threading.Thread(target=self._queue_worker, daemon=True).start()
+        self.root.after(1000, self._clipboard_poll)
 
         self._build_ui()
 
@@ -96,9 +112,43 @@ class DownloadManagerApp:
         self.status_label = ttk.Label(progress_frame, text="جاهز للتحميل")
         self.status_label.pack()
 
-        # زر التحميل
-        self.download_btn = ttk.Button(self.root, text="بدء التحميل", command=self.start_download)
-        self.download_btn.pack(pady=10, ipadx=20, ipady=5)
+        # أزرار الطابور
+        queue_btn_frame = ttk.Frame(self.root, padding=(15, 5))
+        queue_btn_frame.pack(fill="x")
+
+        self.download_btn = ttk.Button(queue_btn_frame, text="➕ إضافة إلى الطابور",
+                                       command=self.start_download)
+        self.download_btn.pack(side="left", padx=(0, 5))
+        ttk.Button(queue_btn_frame, text="⏸ إيقاف مؤقت",
+                   command=self.pause_selected).pack(side="left", padx=(0, 5))
+        ttk.Button(queue_btn_frame, text="▶ متابعة",
+                   command=self.resume_selected).pack(side="left", padx=(0, 5))
+        ttk.Button(queue_btn_frame, text="🔄 إعادة المحاولة",
+                   command=self.retry_selected).pack(side="left", padx=(0, 5))
+        ttk.Button(queue_btn_frame, text="🗑 حذف",
+                   command=self.delete_selected).pack(side="left", padx=(0, 5))
+        ttk.Button(queue_btn_frame, text="🧹 مسح المكتمل",
+                   command=self.clear_finished).pack(side="left")
+
+        # مراقبة الحافظة: التقاط الروابط المنسوخة من المتصفح تلقائياً (بديل المتصفح المدمج)
+        self.clipboard_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self.root, text="👁 مراقبة الحافظة (التقاط الروابط المنسوخة تلقائياً)",
+                        variable=self.clipboard_var,
+                        command=self._toggle_clipboard).pack(anchor="w", padx=15)
+
+        # قائمة التحميلات
+        queue_frame = ttk.LabelFrame(self.root, text="قائمة التحميلات", padding=5)
+        queue_frame.pack(fill="both", expand=True, padx=15, pady=5)
+
+        self.queue_tree = ttk.Treeview(queue_frame, columns=("status", "progress"),
+                                       show="tree headings", height=8)
+        self.queue_tree.heading("#0", text="الرابط / الاسم")
+        self.queue_tree.heading("status", text="الحالة")
+        self.queue_tree.heading("progress", text="النسبة")
+        self.queue_tree.column("#0", width=380)
+        self.queue_tree.column("status", width=130)
+        self.queue_tree.column("progress", width=70)
+        self.queue_tree.pack(fill="both", expand=True)
 
         # زر "عن البرنامج" + سطر المطوّر — زي بطاقة About في تطبيق العربية
         ttk.Button(self.root, text="ℹ️ عن البرنامج", command=self.show_about).pack(pady=(0, 2))
@@ -181,19 +231,231 @@ class DownloadManagerApp:
             pass
         return None
 
-    def _download_auto(self, url):
+    def _download_auto(self, job):
         """يختار طريقة التحميل لوحده: فيديو (أي موقع مدعوم) أو ملف مباشر."""
+        url = job["url"]
         if self._looks_like_direct_file(url):
-            self._download_direct_file(url)
+            self._download_direct_file(job)
         elif self.is_youtube_url(url) or self._probe_media(url):
-            self._download_media(url)
+            self._download_media(job)
         else:
-            self._download_direct_file(url)
+            self._download_direct_file(job)
 
     def update_status(self, text, progress=None):
         self.root.after(0, lambda: self.status_label.config(text=text))
         if progress is not None:
             self.root.after(0, lambda: self.progress_bar.config(value=progress))
+
+    # ================= طابور التحميلات =================
+    MAX_ATTEMPTS = 3   # عدد المحاولات التلقائية قبل ما المهمة تفشل نهائياً
+    RETRY_DELAY = 5    # ثواني بين المحاولة والتانية
+
+    def _new_job(self, url, quality_label=None, format_code=None):
+        """يضيف مهمة تحميل جديدة للطابور ويرجعها."""
+        with self._queue_lock:
+            self._job_counter += 1
+            job_id = self._job_counter
+        if format_code is None:
+            quality_label = "تلقائي (أفضل جودة)"
+            format_code = ("bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
+                           "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best")
+        job = {
+            "id": job_id, "url": url, "quality": quality_label,
+            "format_code": format_code, "status": "waiting", "progress": 0.0,
+            "status_text": "في الانتظار", "attempts": 0, "title": url[:60],
+            "error": "", "removed": False, "pause_event": threading.Event(),
+        }
+        with self._queue_lock:
+            self.jobs.append(job)
+        self._refresh_queue_ui()
+        return job
+
+    def _next_waiting_job(self):
+        with self._queue_lock:
+            for job in self.jobs:
+                if not job["removed"] and job["status"] == "waiting":
+                    return job
+        return None
+
+    def _queue_worker(self):
+        """عامل خلفي: ياخد أول مهمة منتظرة وينزّلها، واحدة ورا التانية."""
+        while True:
+            job = self._next_waiting_job()
+            if job is None:
+                time.sleep(0.5)
+                continue
+            self._run_job(job)
+
+    def _run_job(self, job):
+        self._active_job = job
+        job["attempts"] += 1
+        job["status"] = "downloading"
+        job["status_text"] = "جاري التحميل..."
+        job["pause_event"].clear()
+        self._refresh_queue_ui()
+        try:
+            self._download_auto(job)
+            if job["removed"]:
+                return
+            job["status"] = "done"
+            job["progress"] = 100.0
+            job["status_text"] = "اكتمل ✅"
+            self.update_status(f"اكتمل: {job['title']}", 100)
+        except _Paused:
+            if job["removed"]:
+                return
+            job["status"] = "paused"
+            job["status_text"] = "متوقف مؤقتاً ⏸"
+            self.update_status("تم الإيقاف المؤقت", job["progress"])
+        except Exception as e:
+            if job["removed"]:
+                return
+            job["error"] = str(e)
+            if job["attempts"] < self.MAX_ATTEMPTS:
+                job["status"] = "retrying"
+                job["status_text"] = f"إعادة محاولة ({job['attempts']}/{self.MAX_ATTEMPTS})..."
+                self._refresh_queue_ui()
+                time.sleep(self.RETRY_DELAY)
+                if not job["removed"]:
+                    job["status"] = "waiting"
+            else:
+                job["status"] = "failed"
+                job["status_text"] = f"فشل ❌: {str(e)[:60]}"
+                self.update_status("فشل التحميل", job["progress"])
+        finally:
+            if self._active_job is job:
+                self._active_job = None
+            self._refresh_queue_ui()
+
+    def _set_job_progress(self, job, text, progress=None):
+        job["status_text"] = text
+        if progress is not None:
+            job["progress"] = progress
+        self.update_status(text, progress)
+        self._refresh_queue_ui()
+
+    def _refresh_queue_ui(self):
+        """يجدول تحديث القايمة على خيط الواجهة — مع منع التزاحم."""
+        if self._ui_refresh_pending:
+            return
+        self._ui_refresh_pending = True
+        self.root.after(0, self._do_refresh_queue_ui)
+
+    def _do_refresh_queue_ui(self):
+        self._ui_refresh_pending = False
+        try:
+            selected = set(self.queue_tree.selection())
+            for child in self.queue_tree.get_children():
+                self.queue_tree.delete(child)
+            with self._queue_lock:
+                jobs = list(self.jobs)
+            for job in jobs:
+                if job["removed"]:
+                    continue
+                self.queue_tree.insert("", "end", iid=str(job["id"]),
+                                       text=job["title"][:70],
+                                       values=(job["status_text"],
+                                               f"{job['progress']:.0f}%"))
+            for iid in selected:
+                if self.queue_tree.exists(iid):
+                    self.queue_tree.selection_add(iid)
+        except Exception:
+            pass
+
+    # --- أزرار التحكم في القايمة ---
+    def _selected_job(self):
+        try:
+            sel = self.queue_tree.selection()
+            if not sel:
+                return None
+            job_id = int(sel[0])
+        except Exception:
+            return None
+        with self._queue_lock:
+            for job in self.jobs:
+                if job["id"] == job_id:
+                    return job
+        return None
+
+    def pause_selected(self):
+        job = self._selected_job()
+        if not job:
+            return
+        if job["status"] == "downloading":
+            job["pause_event"].set()
+        elif job["status"] == "waiting":
+            job["status"] = "paused"
+            job["status_text"] = "متوقف مؤقتاً ⏸"
+            self._refresh_queue_ui()
+
+    def resume_selected(self):
+        job = self._selected_job()
+        if not job:
+            return
+        if job["status"] in ("paused", "failed"):
+            job["attempts"] = 0
+            job["error"] = ""
+            job["pause_event"].clear()
+            job["status"] = "waiting"
+            job["status_text"] = "في الانتظار"
+            self._refresh_queue_ui()
+
+    def retry_selected(self):
+        self.resume_selected()
+
+    def delete_selected(self):
+        job = self._selected_job()
+        if not job:
+            return
+        job["removed"] = True
+        if job["status"] == "downloading":
+            job["pause_event"].set()
+        with self._queue_lock:
+            self.jobs = [j for j in self.jobs if j is not job]
+        self._refresh_queue_ui()
+
+    def clear_finished(self):
+        with self._queue_lock:
+            self.jobs = [j for j in self.jobs
+                         if j["status"] not in ("done", "failed")]
+        self._refresh_queue_ui()
+
+    # --- مراقبة الحافظة (التقاط الروابط) ---
+    _VIDEO_HOSTS = ("youtube.com", "youtu.be", "tiktok.com", "facebook.com",
+                    "fb.watch", "instagram.com", "vimeo.com", "dailymotion.com",
+                    "twitch.tv", "x.com", "twitter.com")
+
+    def _toggle_clipboard(self):
+        self._clipboard_monitor = self.clipboard_var.get()
+        self.update_status("مراقبة الحافظة: مفعّلة ✅" if self._clipboard_monitor
+                           else "مراقبة الحافظة: متوقفة", None)
+
+    def _clipboard_poll(self):
+        if self._clipboard_monitor:
+            try:
+                text = (self.root.clipboard_get() or "").strip()
+            except Exception:
+                text = ""
+            if text and text != self._last_clipboard and text.startswith(("http://", "https://")):
+                self._last_clipboard = text
+                self._handle_clipboard_url(text)
+        self.root.after(1000, self._clipboard_poll)
+
+    def _handle_clipboard_url(self, url):
+        """رابط اتنسخ: فيديو معروف أو ملف مباشر يتضاف للطابور فوراً،
+        وأي رابط تاني يتحط في خانة الرابط ويسيب القرار للمستخدم."""
+        host = url.split("/")[2].lower() if "://" in url else ""
+        is_video = any(h in host for h in self._VIDEO_HOSTS)
+        if is_video or self._looks_like_direct_file(url):
+            with self._queue_lock:
+                already = any(j["url"] == url and not j["removed"] for j in self.jobs)
+            if not already:
+                self._new_job(url)
+                self.update_status(f"تم التقاط رابط من الحافظة: {url[:50]}...", None)
+        else:
+            self.root.after(0, lambda: self.url_entry.delete(0, tk.END))
+            self.root.after(0, lambda: self.url_entry.insert(0, url))
+            self.update_status("رابط جديد في الحافظة — اضغط «إضافة إلى الطابور» لو عايز تنزّله", None)
 
     # --- جلب الجودات (أي موقع فيديو مدعوم) ---
     def start_fetch_qualities(self):
@@ -252,33 +514,41 @@ class DownloadManagerApp:
             self.update_status("فشل في جلب الجودات")
             self.root.after(0, lambda: messagebox.showerror("خطأ", f"حدث خطأ أثناء جلب الجودات:\n{e}"))
 
-    # --- بدء التحميل ---
+    # --- بدء التحميل (إضافة للطابور) ---
     def start_download(self):
         url = self.url_entry.get().strip()
         if not url:
             messagebox.showwarning("تنبيه", "الرجاء إدخال رابط التحميل.")
             return
+        quality_label = self.quality_combo.get()
+        format_code = self.available_qualities.get(quality_label)
+        self._new_job(url, quality_label, format_code)
+        self.url_entry.delete(0, tk.END)
+        self.update_status("تمت الإضافة إلى الطابور", 0)
 
-        self.download_btn.config(state="disabled")
-        self.update_status("جاري بدء التحميل...", 0)
-
-        threading.Thread(target=self._download_auto, args=(url,), daemon=True).start()
-
-    def _download_media(self, url):
-        selected_label = self.quality_combo.get()
+    def _download_media(self, job):
+        url = job["url"]
+        selected_label = job["quality"]
+        format_code = job["format_code"]
         ffmpeg_path = _find_ffmpeg()
 
         def progress_hook(d):
+            # الإيقاف المؤقت: نرمي _Paused فتتوقف yt-dlp وتفضل الملفات الجزئية للاستئناف
+            if job["pause_event"].is_set():
+                raise _Paused()
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 downloaded = d.get("downloaded_bytes", 0)
                 # الفيديو والصوت بينزلوا ملفين ورا بعض — نوري اللي بينزل دلوقتي باسمه
                 info = d.get("info_dict") or {}
+                if info.get("title"):
+                    job["title"] = info["title"][:60]
                 kind = "الصوت" if info.get("vcodec") == "none" else "الفيديو"
                 if total > 0:
                     percent = (downloaded / total) * 100
                     speed = d.get("_speed_str", "")
-                    self.update_status(f"جاري تحميل {kind}: {percent:.1f}% | السرعة: {speed}", percent)
+                    self._set_job_progress(
+                        job, f"جاري تحميل {kind}: {percent:.1f}% | السرعة: {speed}", percent)
             elif d["status"] == "finished":
                 # ملحوظة مهمة: دي بتتنده بعد كل ملف لوحده (الفيديو الأول وبعدين الصوت)،
                 # مش معناها إن الدمج بدأ — فمنعملش حاجة هنا، والدمج الحقيقي
@@ -291,18 +561,15 @@ class DownloadManagerApp:
                 if d.get("status") == "started":
                     self._merging = True
                     self._merge_start = time.time()
-                    self.update_status("جاري دمج الصوت والصورة...", 100)
-                    threading.Thread(target=self._merge_status_loop, daemon=True).start()
+                    self._set_job_progress(job, "جاري دمج الصوت والصورة...", 100)
+                    threading.Thread(target=self._merge_status_loop, args=(job,),
+                                     daemon=True).start()
                 elif d.get("status") == "finished":
                     self._merging = False
 
         try:
             if ffmpeg_path:
                 # المسار العادي: فيديو وصوت منفصلين ثم دمج بـ ffmpeg (مثبّت أو مضمّن مع البرنامج)
-                format_code = self.available_qualities.get(
-                    selected_label,
-                    "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"
-                )
                 ydl_opts = {
                     "format": format_code,
                     "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
@@ -340,113 +607,127 @@ class DownloadManagerApp:
                 try:
                     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                         ydl.download([url])
+                except _Paused:
+                    raise
                 except Exception:
                     raise RuntimeError(
                         "مفيش ffmpeg مثبّت، والفيديو ده مفيهوش نسخة جاهزة (صوت+صورة مع بعض).\n"
                         "ثبّت ffmpeg بالأمر: winget install Gyan.FFmpeg"
                     )
-            self.update_status("تم التحميل بنجاح!", 100)
-            self.root.after(0, lambda: messagebox.showinfo("نجاح", "تم تحميل الفيديو بنجاح!"))
-        except Exception as e:
-            self.update_status("فشل التحميل")
-            self.root.after(0, lambda: messagebox.showerror("خطأ", f"فشل تحميل الفيديو:\n{e}"))
         finally:
             self._merging = False
-            self.root.after(0, lambda: self.download_btn.config(state="normal"))
 
-    def _merge_status_loop(self):
+    def _merge_status_loop(self, job=None):
         """يحدّث سطر الحالة كل ثانيتين بوقت الدمج المنقضي لحد ما الدمج يخلص."""
         while self._merging:
             elapsed = int(time.time() - self._merge_start)
-            self.update_status(f"جاري دمج الصوت والصورة... (مرّت {elapsed} ثانية)", 100)
+            text = f"جاري دمج الصوت والصورة... (مرّت {elapsed} ثانية)"
+            if job is not None:
+                self._set_job_progress(job, text, 100)
+            else:
+                self.update_status(text, 100)
             time.sleep(2)
 
-    def _download_direct_file(self, url, num_threads=8):
-        try:
-            head = requests.head(url, allow_redirects=True, timeout=15)
-            total_size = int(head.headers.get("content-length", 0))
-            accept_ranges = head.headers.get("accept-ranges", "").lower()
+    def _download_direct_file(self, job, num_threads=8):
+        """تحميل ملف مباشر — مع استئناف لو فيه جزء نازل قبل كده، وإيقاف مؤقت."""
+        url = job["url"]
+        head = requests.head(url, allow_redirects=True, timeout=15)
+        total_size = int(head.headers.get("content-length", 0))
+        accept_ranges = head.headers.get("accept-ranges", "").lower()
 
-            filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
-            filepath = os.path.join(self.save_path, filename)
+        filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
+        filepath = os.path.join(self.save_path, filename)
+        job["title"] = filename
 
-            if accept_ranges != "bytes" or total_size < 1024 * 1024:
-                self._download_single_thread(url, filepath)
-                return
+        existing = os.path.getsize(filepath) if os.path.exists(filepath) else 0
+        if total_size > 0 and existing >= total_size:
+            # الملف موجود كامل أصلاً — مفيش حاجة تنزل
+            job["progress"] = 100.0
+            return
+        if existing > 0 and accept_ranges == "bytes" and total_size > 0:
+            # استئناف: نكمّل من مكان ما وقفنا (بخيط واحد عشان نضمن سلامة الملف)
+            self._download_single_thread(job, filepath, start_from=existing,
+                                         total_size=total_size)
+            return
 
-            with open(filepath, "wb") as f:
-                f.truncate(total_size)
+        if accept_ranges != "bytes" or total_size < 1024 * 1024:
+            self._download_single_thread(job, filepath)
+            return
 
-            downloaded_size = 0
-            lock = threading.Lock()
-            chunk_size = total_size // num_threads
+        with open(filepath, "wb") as f:
+            f.truncate(total_size)
 
-            def download_part(start, end):
-                nonlocal downloaded_size
-                headers = {"Range": f"bytes={start}-{end}"}
-                response = requests.get(url, headers=headers, stream=True, timeout=20)
-                if response.status_code != 206:
-                    # السيرفر تجاهل طلب الـ Range وبعت الملف كامل — نوقف ونحوّل للتحميل العادي
-                    raise RuntimeError("no-range")
-                response.raise_for_status()
-
-                with open(filepath, "r+b") as f:
-                    f.seek(start)
-                    for data in response.iter_content(chunk_size=16384):
-                        if data:
-                            f.write(data)
-                            with lock:
-                                downloaded_size += len(data)
-                                percent = (downloaded_size / total_size) * 100
-                                self.update_status(
-                                    f"تحميل متعدد ({num_threads} أجزاء): {percent:.1f}% "
-                                    f"({downloaded_size // 1024} KB / {total_size // 1024} KB)",
-                                    percent,
-                                )
-
-            try:
-                with ThreadPoolExecutor(max_workers=num_threads) as executor:
-                    futures = []
-                    for i in range(num_threads):
-                        start = i * chunk_size
-                        end = total_size - 1 if i == num_threads - 1 else (start + chunk_size - 1)
-                        futures.append(executor.submit(download_part, start, end))
-
-                    for future in futures:
-                        future.result()
-            except RuntimeError as e:
-                if str(e) == "no-range":
-                    self.update_status("السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...", 0)
-                    self._download_single_thread(url, filepath)
-                    return
-                raise
-
-            self.update_status("تم التحميل بنجاح!", 100)
-            self.root.after(0, lambda: messagebox.showinfo("نجاح", f"تم حفظ الملف في:\n{filepath}"))
-
-        except Exception as e:
-            self.update_status("فشل التحميل")
-            self.root.after(0, lambda: messagebox.showerror("خطأ", f"حدث خطأ أثناء التحميل:\n{e}"))
-        finally:
-            self.root.after(0, lambda: self.download_btn.config(state="normal"))
-
-    def _download_single_thread(self, url, filepath):
-        response = requests.get(url, stream=True, timeout=15)
-        response.raise_for_status()
-        total_size = int(response.headers.get("content-length", 0))
         downloaded_size = 0
+        lock = threading.Lock()
+        chunk_size = total_size // num_threads
 
-        with open(filepath, "wb") as file:
+        def download_part(start, end):
+            nonlocal downloaded_size
+            headers = {"Range": f"bytes={start}-{end}"}
+            response = requests.get(url, headers=headers, stream=True, timeout=20)
+            if response.status_code != 206:
+                # السيرفر تجاهل طلب الـ Range وبعت الملف كامل — نوقف ونحوّل للتحميل العادي
+                raise RuntimeError("no-range")
+            response.raise_for_status()
+
+            with open(filepath, "r+b") as f:
+                f.seek(start)
+                for data in response.iter_content(chunk_size=16384):
+                    if job["pause_event"].is_set():
+                        raise _Paused()
+                    if data:
+                        f.write(data)
+                        with lock:
+                            downloaded_size += len(data)
+                            percent = (downloaded_size / total_size) * 100
+                            self._set_job_progress(
+                                job,
+                                f"تحميل متعدد ({num_threads} أجزاء): {percent:.1f}% "
+                                f"({downloaded_size // 1024} KB / {total_size // 1024} KB)",
+                                percent,
+                            )
+
+        try:
+            with ThreadPoolExecutor(max_workers=num_threads) as executor:
+                futures = []
+                for i in range(num_threads):
+                    start = i * chunk_size
+                    end = total_size - 1 if i == num_threads - 1 else (start + chunk_size - 1)
+                    futures.append(executor.submit(download_part, start, end))
+
+                for future in futures:
+                    future.result()
+        except RuntimeError as e:
+            if str(e) == "no-range":
+                self._set_job_progress(job, "السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...", 0)
+                self._download_single_thread(job, filepath)
+                return
+            raise
+
+    def _download_single_thread(self, job, filepath, start_from=0, total_size=0):
+        """تحميل بخيط واحد — مع استئناف من start_from لو السيرفر بيدعم Range."""
+        headers = {}
+        if start_from > 0:
+            headers["Range"] = f"bytes={start_from}-"
+        response = requests.get(job["url"], headers=headers, stream=True, timeout=15)
+        if start_from > 0 and response.status_code != 206:
+            # السيرفر تجاهل الـ Range وبعت الملف كامل — نبدأ من الأول
+            return self._download_single_thread(job, filepath, start_from=0, total_size=0)
+        response.raise_for_status()
+        total = total_size or int(response.headers.get("content-length", 0))
+        downloaded_size = start_from
+
+        mode = "ab" if start_from > 0 else "wb"
+        with open(filepath, mode) as file:
             for chunk in response.iter_content(chunk_size=8192):
+                if job["pause_event"].is_set():
+                    raise _Paused()
                 if chunk:
                     file.write(chunk)
                     downloaded_size += len(chunk)
-                    if total_size > 0:
-                        percent = (downloaded_size / total_size) * 100
-                        self.update_status(f"جاري التحميل: {percent:.1f}%", percent)
-
-        self.update_status("تم التحميل بنجاح!", 100)
-        self.root.after(0, lambda: messagebox.showinfo("نجاح", f"تم حفظ الملف في:\n{filepath}"))
+                    if total > 0:
+                        percent = (downloaded_size / total) * 100
+                        self._set_job_progress(job, f"جاري التحميل: {percent:.1f}%", percent)
 
 
 if __name__ == "__main__":
