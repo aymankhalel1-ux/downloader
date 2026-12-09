@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -57,12 +58,12 @@ class DownloadManagerApp:
         self._active_job = None
         self._queue_lock = threading.Lock()
         self._ui_refresh_pending = False
-        self._clipboard_monitor = True
-        self._last_clipboard = ""
         threading.Thread(target=self._queue_worker, daemon=True).start()
-        self.root.after(1000, self._clipboard_poll)
 
         self._build_ui()
+        # استرجاع حالة النافذة والقايمة من آخر مرة (الحجم، التكبير، إخفاء القايمة)
+        self._apply_saved_state()
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _build_ui(self):
         # إطار الرابط
@@ -129,13 +130,6 @@ class DownloadManagerApp:
                    command=self.delete_selected).pack(side="left", padx=(0, 5))
         ttk.Button(queue_btn_frame, text="🧹 مسح المكتمل",
                    command=self.clear_finished).pack(side="left")
-
-        # مراقبة الحافظة: التقاط الروابط المنسوخة من المتصفح تلقائياً (بديل المتصفح المدمج)
-        # مفعّلة افتراضياً عشان الالتقاط يكون أوتوماتيك من غير ما تحتاج تشغّلها
-        self.clipboard_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(self.root, text="👁 مراقبة الحافظة (التقاط الروابط المنسوخة تلقائياً)",
-                        variable=self.clipboard_var,
-                        command=self._toggle_clipboard).pack(anchor="w", padx=15)
 
         # قائمة التحميلات
         queue_frame = ttk.LabelFrame(self.root, text="قائمة التحميلات", padding=5)
@@ -300,6 +294,8 @@ class DownloadManagerApp:
         job["status_text"] = "جاري التحميل..."
         job["pause_event"].clear()
         self._refresh_queue_ui()
+        # تحديد المهمة الشغالة في القايمة عشان أزرار الإيقاف/المتابعة تشتغل عليها على طول
+        self.root.after(0, lambda: self.queue_tree.selection_set(str(job["id"])))
         try:
             self._download_auto(job)
             if job["removed"]:
@@ -370,17 +366,67 @@ class DownloadManagerApp:
             pass
 
     def toggle_queue(self):
-        """تصغير/تكبير قايمة التحميلات — يخفي الجدول أو يظهره ويصغّر النافذة معاه."""
+        """تصغير/تكبير قايمة التحميلات — يخفي الجدول أو يظهره ويصغّر النافذة معاه.
+        لو النافذة مكسّمة (maximized) مابنغيّرش حجمها عشان نحافظ على حالتها."""
         if self.queue_visible:
             self.queue_tree.pack_forget()
             self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
             self.queue_visible = False
-            self.root.geometry("700x380")
+            if self.root.state() != "zoomed":
+                self.root.geometry("700x380")
         else:
             self.queue_tree.pack(fill="both", expand=True)
             self.queue_toggle_btn.config(text="🔽 تصغير القائمة")
             self.queue_visible = True
-            self.root.geometry("700x620")
+            if self.root.state() != "zoomed":
+                self.root.geometry("700x620")
+        self._save_window_state()
+
+    # --- حفظ واسترجاع حالة النافذة (الحجم، التكبير، إخفاء القايمة) ---
+    def _state_path(self):
+        return os.path.join(os.path.expanduser("~"), ".miniidm_state.json")
+
+    def _load_window_state(self):
+        try:
+            with open(self._state_path(), "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _save_window_state(self):
+        try:
+            state = {
+                "geometry": self.root.geometry(),
+                "zoomed": self.root.state() == "zoomed",
+                "queue_visible": self.queue_visible,
+            }
+            with open(self._state_path(), "w", encoding="utf-8") as f:
+                json.dump(state, f)
+        except Exception:
+            pass
+
+    def _apply_saved_state(self):
+        saved = self._load_window_state()
+        if not saved:
+            return
+        if saved.get("queue_visible") is False:
+            self.queue_tree.pack_forget()
+            self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
+            self.queue_visible = False
+        if saved.get("zoomed"):
+            try:
+                self.root.state("zoomed")
+            except Exception:
+                pass
+        elif saved.get("geometry"):
+            try:
+                self.root.geometry(saved["geometry"])
+            except Exception:
+                pass
+
+    def _on_close(self):
+        self._save_window_state()
+        self.root.destroy()
 
     # --- أزرار التحكم في القايمة ---
     def _selected_job(self):
@@ -398,19 +444,32 @@ class DownloadManagerApp:
         return None
 
     def pause_selected(self):
-        job = self._selected_job()
+        # من غير تحديد: يوقف التحميل الشغال حالياً
+        job = self._selected_job() or self._active_job
         if not job:
+            self.update_status("مفيش تحميل شغال دلوقتي عشان يتوقف", None)
             return
         if job["status"] == "downloading":
             job["pause_event"].set()
+            self.update_status("جاري إيقاف التحميل...", None)
         elif job["status"] == "waiting":
             job["status"] = "paused"
             job["status_text"] = "متوقف مؤقتاً ⏸"
             self._refresh_queue_ui()
+        else:
+            self.update_status("التحميل ده مش شغال دلوقتي", None)
 
     def resume_selected(self):
+        # من غير تحديد: يكمّل أول تحميل متوقف
         job = self._selected_job()
         if not job:
+            with self._queue_lock:
+                for j in self.jobs:
+                    if j["status"] == "paused":
+                        job = j
+                        break
+        if not job:
+            self.update_status("مفيش تحميل متوقف عشان يكمّل", None)
             return
         if job["status"] in ("paused", "failed"):
             job["attempts"] = 0
@@ -439,43 +498,6 @@ class DownloadManagerApp:
             self.jobs = [j for j in self.jobs
                          if j["status"] not in ("done", "failed")]
         self._refresh_queue_ui()
-
-    # --- مراقبة الحافظة (التقاط الروابط) ---
-    _VIDEO_HOSTS = ("youtube.com", "youtu.be", "tiktok.com", "facebook.com",
-                    "fb.watch", "instagram.com", "vimeo.com", "dailymotion.com",
-                    "twitch.tv", "x.com", "twitter.com")
-
-    def _toggle_clipboard(self):
-        self._clipboard_monitor = self.clipboard_var.get()
-        self.update_status("مراقبة الحافظة: مفعّلة ✅" if self._clipboard_monitor
-                           else "مراقبة الحافظة: متوقفة", None)
-
-    def _clipboard_poll(self):
-        if self._clipboard_monitor:
-            try:
-                text = (self.root.clipboard_get() or "").strip()
-            except Exception:
-                text = ""
-            if text and text != self._last_clipboard and text.startswith(("http://", "https://")):
-                self._last_clipboard = text
-                self._handle_clipboard_url(text)
-        self.root.after(1000, self._clipboard_poll)
-
-    def _handle_clipboard_url(self, url):
-        """رابط اتنسخ: فيديو معروف أو ملف مباشر يتضاف للطابور فوراً،
-        وأي رابط تاني يتحط في خانة الرابط ويسيب القرار للمستخدم."""
-        host = url.split("/")[2].lower() if "://" in url else ""
-        is_video = any(h in host for h in self._VIDEO_HOSTS)
-        if is_video or self._looks_like_direct_file(url):
-            with self._queue_lock:
-                already = any(j["url"] == url and not j["removed"] for j in self.jobs)
-            if not already:
-                self._new_job(url)
-                self.update_status(f"تم التقاط رابط من الحافظة: {url[:50]}...", None)
-        else:
-            self.root.after(0, lambda: self.url_entry.delete(0, tk.END))
-            self.root.after(0, lambda: self.url_entry.insert(0, url))
-            self.update_status("رابط جديد في الحافظة — اضغط «إضافة إلى الطابور» لو عايز تنزّله", None)
 
     # --- جلب الجودات (أي موقع فيديو مدعوم) ---
     def start_fetch_qualities(self):
