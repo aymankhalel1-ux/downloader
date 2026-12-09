@@ -57,7 +57,7 @@ class DownloadManagerApp:
         self._active_job = None
         self._queue_lock = threading.Lock()
         self._ui_refresh_pending = False
-        self._clipboard_monitor = False
+        self._clipboard_monitor = True
         self._last_clipboard = ""
         threading.Thread(target=self._queue_worker, daemon=True).start()
         self.root.after(1000, self._clipboard_poll)
@@ -131,7 +131,8 @@ class DownloadManagerApp:
                    command=self.clear_finished).pack(side="left")
 
         # مراقبة الحافظة: التقاط الروابط المنسوخة من المتصفح تلقائياً (بديل المتصفح المدمج)
-        self.clipboard_var = tk.BooleanVar(value=False)
+        # مفعّلة افتراضياً عشان الالتقاط يكون أوتوماتيك من غير ما تحتاج تشغّلها
+        self.clipboard_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(self.root, text="👁 مراقبة الحافظة (التقاط الروابط المنسوخة تلقائياً)",
                         variable=self.clipboard_var,
                         command=self._toggle_clipboard).pack(anchor="w", padx=15)
@@ -139,6 +140,12 @@ class DownloadManagerApp:
         # قائمة التحميلات
         queue_frame = ttk.LabelFrame(self.root, text="قائمة التحميلات", padding=5)
         queue_frame.pack(fill="both", expand=True, padx=15, pady=5)
+
+        # زر تصغير/تكبير القائمة
+        self.queue_visible = True
+        self.queue_toggle_btn = ttk.Button(queue_frame, text="🔽 تصغير القائمة",
+                                           command=self.toggle_queue)
+        self.queue_toggle_btn.pack(anchor="w")
 
         self.queue_tree = ttk.Treeview(queue_frame, columns=("status", "progress"),
                                        show="tree headings", height=8)
@@ -361,6 +368,19 @@ class DownloadManagerApp:
                     self.queue_tree.selection_add(iid)
         except Exception:
             pass
+
+    def toggle_queue(self):
+        """تصغير/تكبير قايمة التحميلات — يخفي الجدول أو يظهره ويصغّر النافذة معاه."""
+        if self.queue_visible:
+            self.queue_tree.pack_forget()
+            self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
+            self.queue_visible = False
+            self.root.geometry("700x380")
+        else:
+            self.queue_tree.pack(fill="both", expand=True)
+            self.queue_toggle_btn.config(text="🔽 تصغير القائمة")
+            self.queue_visible = True
+            self.root.geometry("700x620")
 
     # --- أزرار التحكم في القايمة ---
     def _selected_job(self):
