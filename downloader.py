@@ -117,7 +117,7 @@ class DownloadManagerApp:
         queue_btn_frame = ttk.Frame(self.root, padding=(15, 5))
         queue_btn_frame.pack(fill="x")
 
-        self.download_btn = ttk.Button(queue_btn_frame, text="➕ إضافة إلى الطابور",
+        self.download_btn = ttk.Button(queue_btn_frame, text="⬇ تحميل",
                                        command=self.start_download)
         self.download_btn.pack(side="left", padx=(0, 5))
         ttk.Button(queue_btn_frame, text="⏸ إيقاف مؤقت",
@@ -506,7 +506,7 @@ class DownloadManagerApp:
             messagebox.showwarning("تنبيه", "الرجاء إدخال الرابط أولاً.")
             return
         if self._looks_like_direct_file(url):
-            messagebox.showinfo("معلومة", "هذا رابط ملف مباشر، يمكنك الضغط على (بدء التحميل) مباشرة.")
+            messagebox.showinfo("معلومة", "هذا رابط ملف مباشر، يمكنك الضغط على (تحميل) مباشرة.")
             return
 
         self.fetch_btn.config(state="disabled")
