@@ -1,3 +1,4 @@
+import http.server
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import urllib.parse
 from tkinter import ttk, filedialog, messagebox
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -59,6 +61,10 @@ class DownloadManagerApp:
         self._queue_lock = threading.Lock()
         self._ui_refresh_pending = False
         threading.Thread(target=self._queue_worker, daemon=True).start()
+
+        # مستمع محلي لإضافة المتصفح: بيستقبل روابط من الإضافة على نفس الجهاز بس
+        self._extension_listener_on = False
+        threading.Thread(target=self._start_extension_listener, daemon=True).start()
 
         self._build_ui()
         # استرجاع حالة النافذة والقايمة من آخر مرة (الحجم، التكبير، إخفاء القايمة)
@@ -157,6 +163,10 @@ class DownloadManagerApp:
 
     def show_about(self):
         """نافذة تعريف بالبرنامج والمطوّر."""
+        if self._extension_listener_on:
+            ext = "إضافة المتصفح: شغالة ✅ (افتح أي فيديو ودوس زرار التحميل)"
+        else:
+            ext = "إضافة المتصفح: مش شغالة (المنفذ مشغول)"
         messagebox.showinfo(
             "عن البرنامج",
             "Mini IDM — مدير التحميلات\n"
@@ -164,7 +174,8 @@ class DownloadManagerApp:
             "المطوّر: أيمن خليل\n"
             "البريد الإلكتروني:\n"
             "aymankhalel@hotmail.com\n"
-            "aymankhalel1@gmail.com",
+            "aymankhalel1@gmail.com\n\n"
+            + ext,
         )
 
     def choose_directory(self):
@@ -241,6 +252,67 @@ class DownloadManagerApp:
             self._download_media(job)
         else:
             self._download_direct_file(job)
+
+    # ================= إضافة المتصفح =================
+    EXTENSION_PORT = 8765   # منفذ محلي بس (127.0.0.1) — الإضافة بتكلم البرنامج منه
+
+    def _start_extension_listener(self):
+        """سيرفر محلي صغير: الإضافة بتبعت رابط فيديو/ملف فيتضاف للطابور.
+        مربوط على 127.0.0.1 بس، فمحدش من برّه الجهاز يقدر يوصله.
+        لو المنفذ مشغول (مثلاً نسخة تانية من البرنامج) بيتخطى بهدوء."""
+        app = self
+
+        class _ExtensionHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _send_json(self, data, code=200):
+                body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/ping":
+                    self._send_json({"ok": True, "app": "Mini IDM"})
+                    return
+                if parsed.path == "/add":
+                    q = urllib.parse.parse_qs(parsed.query)
+                    url = (q.get("url") or [""])[0].strip()
+                    ok, msg = app._extension_add_url(url)
+                    self._send_json({"ok": ok, "message": msg})
+                    return
+                self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
+
+        try:
+            server = http.server.ThreadingHTTPServer(
+                ("127.0.0.1", self.EXTENSION_PORT), _ExtensionHandler)
+        except OSError:
+            return
+        self._extension_listener_on = True
+        try:
+            server.serve_forever()
+        except Exception:
+            pass
+        finally:
+            self._extension_listener_on = False
+
+    def _extension_add_url(self, url):
+        """يضيف رابط جاي من إضافة المتصفح للطابور — مع رفض الروابط الغلط والمكررة."""
+        if not url or not (url.startswith("http://") or url.startswith("https://")):
+            return False, "رابط غير صالح"
+        with self._queue_lock:
+            for job in self.jobs:
+                if (not job["removed"] and job["url"] == url
+                        and job["status"] in ("waiting", "downloading", "paused", "retrying")):
+                    return False, "الرابط موجود في الطابور بالفعل"
+        self._new_job(url)
+        self.update_status("وصل رابط من المتصفح 🌐")
+        return True, "تمت الإضافة إلى الطابور ✅"
 
     def update_status(self, text, progress=None):
         self.root.after(0, lambda: self.status_label.config(text=text))
