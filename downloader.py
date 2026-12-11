@@ -1,6 +1,7 @@
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +51,11 @@ class DownloadManagerApp:
 
         self.save_path = os.path.join(os.path.expanduser("~"), "Downloads")
         self.available_qualities = {}
+        # الرابط اللي الجودات المعروضة في القايمة تخصه — عشان ما نطبقش جودة
+        # فيديو قديم على رابط جديد بالغلط
+        self._qualities_url = None
+        # نافذة اختيار الجودة مفتوحة دلوقتي؟ (عشان ما تتفتحش مرتين من الإضافة)
+        self._quality_dialog_open = False
         # تتبّع مرحلة الدمج عشان نوري الوقت اللي مرّ فيها
         self._merging = False
         self._merge_start = 0
@@ -268,12 +274,15 @@ class DownloadManagerApp:
 
             def _send_json(self, data, code=200):
                 body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # الإضافة قفلت الاتصال قبل ما تقرأ الرد — مش مشكلة
 
             def do_GET(self):
                 parsed = urllib.parse.urlparse(self.path)
@@ -284,6 +293,14 @@ class DownloadManagerApp:
                     q = urllib.parse.parse_qs(parsed.query)
                     url = (q.get("url") or [""])[0].strip()
                     ok, msg = app._extension_add_url(url)
+                    self._send_json({"ok": ok, "message": msg})
+                    return
+                if parsed.path == "/open":
+                    # زرار الفيديو في المتصفح: الرابط بس يروح للبرنامج،
+                    # ونافذته تتجاب لقدام عشان المستخدم يختار الجودة ويدوس بدء التحميل
+                    q = urllib.parse.parse_qs(parsed.query)
+                    url = (q.get("url") or [""])[0].strip()
+                    ok, msg = app._extension_open_url(url)
                     self._send_json({"ok": ok, "message": msg})
                     return
                 self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
@@ -302,7 +319,10 @@ class DownloadManagerApp:
             self._extension_listener_on = False
 
     def _extension_add_url(self, url):
-        """يضيف رابط جاي من إضافة المتصفح للطابور — مع رفض الروابط الغلط والمكررة."""
+        """يضيف رابط جاي من إضافة المتصفح — مع رفض الروابط الغلط والمكررة.
+        الملف المباشر بيتضاف للطابور على طول، أما الفيديو فالرابط بس يروح
+        للبرنامج ونافذته تتجاب لقدام عشان المستخدم يختار الجودة ويدوس
+        بدء التحميل — من غير تحميل أوتوماتيك."""
         if not url or not (url.startswith("http://") or url.startswith("https://")):
             return False, "رابط غير صالح"
         with self._queue_lock:
@@ -310,9 +330,50 @@ class DownloadManagerApp:
                 if (not job["removed"] and job["url"] == url
                         and job["status"] in ("waiting", "downloading", "paused", "retrying")):
                     return False, "الرابط موجود في الطابور بالفعل"
-        self._new_job(url)
-        self.update_status("وصل رابط من المتصفح 🌐")
-        return True, "تمت الإضافة إلى الطابور ✅"
+        if self._looks_like_direct_file(url):
+            self._new_job(url)
+            self.update_status("وصل رابط من المتصفح 🌐")
+            return True, "تمت الإضافة إلى الطابور ✅"
+        # فيديو: الرابط بس يروح للبرنامج، ونافذته تتجاب لقدام
+        return self._extension_open_url(url)
+
+    def _extension_open_url(self, url):
+        """رابط فيديو جاي من الإضافة: يتحط في خانة الرابط بس (من غير تحميل)،
+        ونافذة البرنامج تتجاب لقدام عشان المستخدم يختار الجودة ويدوس بدء التحميل.
+        لو الرابط موجود في الطابور أصلاً بيرفضه عشان ما يتضافش مرتين."""
+        if not url or not (url.startswith("http://") or url.startswith("https://")):
+            return False, "رابط غير صالح"
+        with self._queue_lock:
+            for job in self.jobs:
+                if (not job["removed"] and job["url"] == url
+                        and job["status"] in ("waiting", "downloading", "paused", "retrying")):
+                    return False, "الرابط موجود في الطابور بالفعل"
+        self.root.after(0, lambda: self._open_url_in_app(url))
+        return True, "تم إرسال الرابط إلى البرنامج — اختر الجودة ودوس بدء التحميل"
+
+    def _open_url_in_app(self, url):
+        """(في خيط الواجهة) يحط الرابط في الخانة، يجيب النافذة لقدام،
+        ويجلب الجودات أوتوماتيك لو الرابط فيديو (الملف المباشر ملهوش جودة)."""
+        self.url_entry.delete(0, tk.END)
+        self.url_entry.insert(0, url)
+        self._bring_to_front()
+        if self._looks_like_direct_file(url):
+            self.update_status("وصل رابط من المتصفح — دوس بدء التحميل", 0)
+            return
+        self.update_status("جاري جلب الجودات المتاحة...", 0)
+        self.fetch_btn.config(state="disabled")
+        threading.Thread(target=self._fetch_media_qualities, args=(url,), daemon=True).start()
+
+    def _bring_to_front(self):
+        """يجيب نافذة البرنامج لقدام فوق كل النوافذ (حتى لو متصغّرة في شريط المهام)."""
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+            self.root.after(500, lambda: self.root.attributes("-topmost", False))
+            self.root.focus_force()
+        except Exception:
+            pass
 
     def update_status(self, text, progress=None):
         self.root.after(0, lambda: self.status_label.config(text=text))
@@ -585,6 +646,76 @@ class DownloadManagerApp:
             self.update_status("مفيش تحميلات مكتملة أو فاشلة عشان تتمسح", 0)
 
     # --- جلب الجودات (أي موقع فيديو مدعوم) ---
+    def _format_size(self, size):
+        """يحوّل حجم بالبايت لنص عربي مختصر: 'حوالي 245 ميجا'."""
+        if not size or size <= 0:
+            return "الحجم غير معروف"
+        if size >= 1024 * 1024:
+            return f"حوالي {size / 1024 / 1024:.0f} ميجا"
+        if size >= 1024:
+            return f"حوالي {size / 1024:.0f} كيلو"
+        return f"حوالي {size} بايت"
+
+    def _fetch_format_options(self, url):
+        """يجلب الجودات المتاحة مع الحجم التقريبي لكل جودة.
+        يرجع (عنوان الفيديو، قايمة خيارات) وكل خيار (التسمية، كود الصيغة، نص الحجم)،
+        أو (None, None) لو فشل الجلب — وأعلى جودة أول واحدة في القايمة."""
+        try:
+            ydl_opts = {"quiet": True, "no_warnings": True, "noplaylist": True}
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=False)
+            formats = info.get("formats", [])
+            if not formats:
+                return None, None
+
+            # أفضل صوت m4a — حجمه بيتجمع مع كل جودة فيديو
+            audio_size = 0
+            for f in formats:
+                if (f.get("vcodec") == "none" and f.get("acodec") != "none"
+                        and f.get("ext") == "m4a"):
+                    audio_size = max(audio_size,
+                                     f.get("filesize") or f.get("filesize_approx") or 0)
+            if not audio_size:
+                for f in formats:
+                    if f.get("vcodec") == "none" and f.get("acodec") != "none":
+                        audio_size = max(audio_size,
+                                         f.get("filesize") or f.get("filesize_approx") or 0)
+
+            # أفضل نسخة فيديو لكل ارتفاع — نفضّل avc1 (mp4) زي ما كود الصيغة بيعمل
+            by_height = {}
+            for f in formats:
+                if f.get("vcodec") != "none" and f.get("height"):
+                    h = f["height"]
+                    cur = by_height.get(h)
+                    if cur is None:
+                        by_height[h] = f
+                        continue
+                    cur_avc = (cur.get("vcodec") or "").startswith("avc1")
+                    new_avc = (f.get("vcodec") or "").startswith("avc1")
+                    if new_avc and not cur_avc:
+                        by_height[h] = f
+                    elif new_avc == cur_avc:
+                        if ((f.get("filesize") or f.get("filesize_approx") or 0)
+                                > (cur.get("filesize") or cur.get("filesize_approx") or 0)):
+                            by_height[h] = f
+
+            options = []
+            for h in sorted(by_height, reverse=True):
+                vf = by_height[h]
+                vsize = vf.get("filesize") or vf.get("filesize_approx") or 0
+                label = f"فيديو - {h}p"
+                # اختيار صيغة فيديو وصوت متوافقة مع مشغل ويندوز وجميع الأجهزة
+                code = (f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
+                        f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+                        f"bestvideo[height<={h}]+bestaudio/best[height<={h}]")
+                options.append((label, code, self._format_size(vsize + audio_size)))
+
+            options.append(("صوت فقط (أفضل جودة)", "bestaudio[ext=m4a]/bestaudio/best",
+                            self._format_size(audio_size)))
+            return info.get("title", ""), options
+        except Exception:
+            return None, None
+
     def start_fetch_qualities(self):
         url = self.url_entry.get().strip()
         if not url:
@@ -599,47 +730,107 @@ class DownloadManagerApp:
         threading.Thread(target=self._fetch_media_qualities, args=(url,), daemon=True).start()
 
     def _fetch_media_qualities(self, url):
-        try:
-            ydl_opts = {"quiet": True, "no_warnings": True}
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
-                formats = info.get("formats", [])
-
-            heights = set()
-            for f in formats:
-                if f.get("vcodec") != "none" and f.get("height"):
-                    heights.add(f["height"])
-
-            sorted_heights = sorted(heights, reverse=True)
-            self.available_qualities.clear()
-            options = []
-
-            for h in sorted_heights:
-                label = f"فيديو - {h}p"
-                # اختيار صيغة فيديو وصوت متوافقة مع مشغل ويندوز وجميع الأجهزة
-                self.available_qualities[label] = (
-                    f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
-                    f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
-                    f"bestvideo[height<={h}]+bestaudio/best[height<={h}]"
-                )
-                options.append(label)
-
-            self.available_qualities["صوت فقط (أفضل جودة)"] = "bestaudio[ext=m4a]/bestaudio/best"
-            options.append("صوت فقط (أفضل جودة)")
-
-            def update_combo():
-                self.quality_combo["values"] = options
-                if options:
-                    self.quality_combo.current(0)
-                self.fetch_btn.config(state="normal")
-                self.update_status(f"تم جلب الجودات للفيديو: {info.get('title', '')[:45]}...")
-
-            self.root.after(0, update_combo)
-
-        except Exception as e:
+        title, options = self._fetch_format_options(url)
+        if not options:
             self.root.after(0, lambda: self.fetch_btn.config(state="normal"))
             self.update_status("فشل في جلب الجودات")
-            self.root.after(0, lambda: messagebox.showerror("خطأ", f"حدث خطأ أثناء جلب الجودات:\n{e}"))
+            self.root.after(
+                0, lambda: messagebox.showerror(
+                    "خطأ", "حدث خطأ أثناء جلب الجودات:\nتعذر الوصول للفيديو أو الموقع غير مدعوم"))
+            return
+
+        self.available_qualities.clear()
+        display = []
+        for label, code, size_text in options:
+            shown = f"{label} — {size_text}"
+            self.available_qualities[shown] = code
+            display.append(shown)
+        self._qualities_url = url
+
+        def update_combo():
+            self.quality_combo["values"] = display
+            if display:
+                self.quality_combo.current(0)
+            self.fetch_btn.config(state="normal")
+            self.update_status(f"تم جلب الجودات للفيديو: {title[:45]}...")
+
+        self.root.after(0, update_combo)
+
+    # --- نافذة اختيار الجودة (زي IDM) ---
+    def _show_quality_dialog(self, url, title, options, on_pick):
+        """نافذة منبثقة فيها الجودات مع الحجم التقريبي لكل واحدة — وأعلى جودة
+        مختارة افتراضياً، فاللي عايزها يدوس تحميل على طول. لو اتقفلت من غير
+        اختيار مبيتضافش أي تحميل."""
+        if self._quality_dialog_open:
+            return
+        self._quality_dialog_open = True
+        win = tk.Toplevel(self.root)
+        win.title("اختر جودة التحميل")
+        win.resizable(False, False)
+
+        head = f"الفيديو: {title[:60]}" if title else "اختر جودة التحميل:"
+        ttk.Label(win, text=head, wraplength=420).pack(padx=15, pady=(12, 5), anchor="w")
+        ttk.Label(win, text="الجودة (مع الحجم التقريبي):").pack(padx=15, anchor="w")
+
+        var = tk.StringVar(value=options[0][0])
+        for label, _code, size_text in options:
+            ttk.Radiobutton(win, text=f"{label} — {size_text}",
+                            variable=var, value=label).pack(padx=20, anchor="w")
+
+        def _close():
+            self._quality_dialog_open = False
+            win.destroy()
+
+        def _confirm():
+            picked = var.get()
+            for label, code, _size in options:
+                if label == picked:
+                    on_pick(label, code)
+                    break
+            _close()
+
+        btns = ttk.Frame(win)
+        btns.pack(pady=12)
+        ttk.Button(btns, text="⬇ تحميل", command=_confirm).pack(side="left", padx=5)
+        ttk.Button(btns, text="إلغاء", command=_close).pack(side="left", padx=5)
+        win.protocol("WM_DELETE_WINDOW", _close)
+        win.transient(self.root)
+        win.grab_set()
+        win.wait_window()
+
+    def _download_with_quality_dialog(self, url):
+        """يجلب الجودات في خيط خلفي وبعدين يفتح نافذة الاختيار على الواجهة.
+        لو الجلب فشل، بينزّل بأفضل جودة زي قبل كده بدل ما يسيب المستخدم معلّق."""
+        title, options = self._fetch_format_options(url)
+
+        def _after():
+            self.download_btn.config(state="normal")
+            if not options:
+                self._new_job(url)
+                self.update_status("تعذر جلب الجودات — جاري التحميل بأفضل جودة", 0)
+                return
+            self._show_quality_dialog(
+                url, title, options,
+                on_pick=lambda label, code: self._add_job_with_quality(url, title, options, label, code))
+
+        self.root.after(0, _after)
+
+    def _add_job_with_quality(self, url, title, options, label, code):
+        """يضيف التحميل بالجودة اللي اختارها المستخدم من النافذة، ويثبّت الاختيار
+        في قايمة الجودة عشان لو نزّل نفس الرابط تاني ميسألوش من جديد."""
+        self.available_qualities.clear()
+        display = []
+        for lab, cod, size_text in options:
+            shown = f"{lab} — {size_text}"
+            self.available_qualities[shown] = cod
+            display.append(shown)
+        self._qualities_url = url
+        self.quality_combo["values"] = display
+        shown_picked = next((d for d in display if d.startswith(label + " — ")), label)
+        self.quality_combo.set(shown_picked)
+        self._new_job(url, label, code)
+        self.url_entry.delete(0, tk.END)
+        self.update_status(f"تمت الإضافة إلى الطابور: {label}", 0)
 
     # --- بدء التحميل (إضافة للطابور) ---
     def start_download(self):
@@ -647,11 +838,25 @@ class DownloadManagerApp:
         if not url:
             messagebox.showwarning("تنبيه", "الرجاء إدخال رابط التحميل.")
             return
+        # الملف المباشر ملهوش جودة — يتحمل على طول
+        if self._looks_like_direct_file(url):
+            self._new_job(url)
+            self.url_entry.delete(0, tk.END)
+            self.update_status("تمت الإضافة إلى الطابور", 0)
+            return
+        # جودة مختارة بالفعل من "جلب الجودات" لنفس الرابط — نزّل على طول من غير سؤال
         quality_label = self.quality_combo.get()
         format_code = self.available_qualities.get(quality_label)
-        self._new_job(url, quality_label, format_code)
-        self.url_entry.delete(0, tk.END)
-        self.update_status("تمت الإضافة إلى الطابور", 0)
+        if format_code is not None and self._qualities_url == url:
+            self._new_job(url, quality_label, format_code)
+            self.url_entry.delete(0, tk.END)
+            self.update_status("تمت الإضافة إلى الطابور", 0)
+            return
+        # غير كده: نافذة اختيار الجودة زي IDM قبل ما التحميل يبدأ
+        self.download_btn.config(state="disabled")
+        self.update_status("جاري جلب الجودات المتاحة...", 0)
+        threading.Thread(target=self._download_with_quality_dialog, args=(url,),
+                         daemon=True).start()
 
     def _download_media(self, job):
         url = job["url"]
@@ -720,10 +925,12 @@ class DownloadManagerApp:
                     ready_format = "bestaudio[ext=m4a]/bestaudio/best"
                 else:
                     height = 720
-                    try:
-                        height = int(selected_label.split("-")[1].strip().replace("p", ""))
-                    except Exception:
-                        height = 720
+                    m = re.search(r"(\d+)p", selected_label or "")
+                    if m:
+                        try:
+                            height = int(m.group(1))
+                        except Exception:
+                            height = 720
                     ready_format = f"best[height<={height}][ext=mp4]/best[height<={height}]/best"
                 ydl_opts = {
                     "format": ready_format,

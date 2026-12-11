@@ -30,9 +30,9 @@ document.getElementById("dl").addEventListener("click", async () => {
     return;
   }
   try {
-    const res = await fetch(API + "/add?url=" + encodeURIComponent(tab.url));
+    const res = await fetch(API + "/open?url=" + encodeURIComponent(tab.url));
     const data = await res.json();
-    resultEl.textContent = data.message || (data.ok ? "تمت الإضافة ✅" : "تعذرت الإضافة");
+    resultEl.textContent = data.message || (data.ok ? "تم الإرسال إلى البرنامج ✅" : "تعذر الإرسال");
   } catch (e) {
     resultEl.textContent = "افتح برنامج Mini IDM الأول، وبعدين جرّب تاني";
   }

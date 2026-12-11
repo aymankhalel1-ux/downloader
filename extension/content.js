@@ -1,5 +1,8 @@
 // Mini IDM — content script: زرار تحميل فوق الفيديوهات وروابط الملفات
 // بيبعت الرابط لبرنامج Mini IDM اللي شغال على جهازك (http://127.0.0.1:8765)
+// زرار الفيديو: بيبعت الرابط بس للبرنامج، والبرنامج بيفتح نافذته قدامك عشان
+// تختار الجودة وتدوس بدء التحميل — من غير تحميل أوتوماتيك.
+// زرار رابط الملف المباشر: بيتضاف للطابور على طول (الملف ملهوش جودة).
 (function () {
   const API = "http://127.0.0.1:8765";
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
@@ -32,10 +35,23 @@
       const res = await fetch(API + "/add?url=" + encodeURIComponent(url));
       const data = await res.json();
       if (data.ok) {
-        showToast("⬇ تمت الإضافة إلى Mini IDM" + (label ? " — " + label : "") + " ✅");
+        // البرنامج بيبعت رسالة مناسبة: إضافة مباشرة للملفات
+        showToast(data.message || ("⬇ تمت الإضافة إلى Mini IDM" + (label ? " — " + label : "") + " ✅"));
       } else {
         showToast(data.message || "تعذرت الإضافة", false);
       }
+    } catch (e) {
+      showToast("افتح برنامج Mini IDM الأول، وبعدين جرّب تاني", false);
+    }
+  }
+
+  // زرار الفيديو: الرابط بس يروح للبرنامج، والبرنامج بيفتح نافذته قدامك
+  // عشان تختار الجودة وتدوس بدء التحميل — من غير تحميل أوتوماتيك
+  async function openInApp(url) {
+    try {
+      const res = await fetch(API + "/open?url=" + encodeURIComponent(url));
+      const data = await res.json();
+      showToast(data.message || "تم إرسال الرابط إلى البرنامج ✅", data.ok !== false);
     } catch (e) {
       showToast("افتح برنامج Mini IDM الأول، وبعدين جرّب تاني", false);
     }
@@ -67,7 +83,7 @@
       + "cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35);display:none;";
     floatBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (currentVideo) sendToApp(pageVideoUrl(currentVideo), "فيديو");
+      if (currentVideo) openInApp(pageVideoUrl(currentVideo));
     });
     floatBtn.addEventListener("mouseenter", () => clearTimeout(hideTimer));
     floatBtn.addEventListener("mouseleave", scheduleHide);
