@@ -130,10 +130,57 @@
     a.after(btn);
   }
 
+  function isDownloadText(text) {
+    return /تحميل|تنزيل|download/i.test(text || "");
+  }
+
+  // رابط "تحميل" مش ملف مباشر (صفحة تحميل، رابط مختصر، زرار تحويل):
+  // زرار ⬇ يبعت الرابط للبرنامج عشان يفحصه (جودات لو فيديو، أو تحميل مباشر)
+  function watchDownloadLink(a) {
+    if (a._miniIdmWatched) return;
+    if (!a.getClientRects().length) return; // مخفي — سيبه
+    a._miniIdmWatched = true;
+    const btn = document.createElement("button");
+    btn.textContent = "⬇";
+    btn.title = "تحميل بـ Mini IDM";
+    btn.style.cssText = "margin:0 4px;padding:0 6px;font-size:12px;cursor:pointer;"
+      + "background:#1a73e8;color:#fff;border:0;border-radius:4px;vertical-align:middle;";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openInApp(a.href);
+    });
+    a.after(btn);
+  }
+
+  // زرار "تحميل" نفسه (مش رابط): الزرار بيشتغل بجافاسكربت فمفيش رابط ناخده،
+  // فالـ ⬇ اللي جنبه بيبعت رابط الصفحة الحالية للبرنامج عشان يفحصها
+  function watchDownloadButton(el) {
+    if (el._miniIdmWatched) return;
+    if (!el.getClientRects().length) return; // مخفي — سيبه
+    el._miniIdmWatched = true;
+    const btn = document.createElement("button");
+    btn.textContent = "⬇";
+    btn.title = "تحميل بـ Mini IDM";
+    btn.style.cssText = "margin:0 4px;padding:0 6px;font-size:12px;cursor:pointer;"
+      + "background:#1a73e8;color:#fff;border:0;border-radius:4px;vertical-align:middle;";
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openInApp(location.href);
+    });
+    el.after(btn);
+  }
+
   function scan() {
     document.querySelectorAll("video").forEach(watchVideo);
     document.querySelectorAll("a[href]").forEach((a) => {
       if (isFileLink(a.href)) watchFileLink(a);
+      else if (isDownloadText(a.textContent) || isDownloadText(a.href)
+               || isDownloadText(a.title)) watchDownloadLink(a);
+    });
+    document.querySelectorAll("button").forEach((b) => {
+      if (isDownloadText(b.textContent)) watchDownloadButton(b);
     });
   }
 
