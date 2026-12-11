@@ -356,13 +356,23 @@ class DownloadManagerApp:
         ويجلب الجودات أوتوماتيك لو الرابط فيديو (الملف المباشر ملهوش جودة)."""
         self.url_entry.delete(0, tk.END)
         self.url_entry.insert(0, url)
+        # رابط جديد: جودات الفيديو اللي قبله ما تنفعش معاه — نمسحها فوراً
+        # عشان ما تفضلش جودة قديمة معروضة جنب رابط جديد
+        self.available_qualities.clear()
+        self._qualities_url = None
+        self.quality_combo["values"] = []
+        self.quality_combo.set("")
+        self._pending_fetch_url = url
         self._bring_to_front()
         if self._looks_like_direct_file(url):
             self.update_status("وصل رابط من المتصفح — دوس بدء التحميل", 0)
             return
         self.update_status("جاري جلب الجودات المتاحة...", 0)
         self.fetch_btn.config(state="disabled")
-        threading.Thread(target=self._fetch_media_qualities, args=(url,), daemon=True).start()
+        # جلب أوتوماتيك: لو فشل (رابط ملف من غير امتداد، أو موقع مش مدعوم)
+        # مفيش نافذة خطأ — الرابط جاهز والتحميل نفسه هيشتغل
+        threading.Thread(target=self._fetch_media_qualities, args=(url, False),
+                         daemon=True).start()
 
     def _bring_to_front(self):
         """يجيب نافذة البرنامج لقدام فوق كل النوافذ (حتى لو متصغّرة في شريط المهام)."""
@@ -727,16 +737,35 @@ class DownloadManagerApp:
 
         self.fetch_btn.config(state="disabled")
         self.update_status("جاري جلب الجودات المتاحة...", 0)
+        self._pending_fetch_url = url
         threading.Thread(target=self._fetch_media_qualities, args=(url,), daemon=True).start()
 
-    def _fetch_media_qualities(self, url):
+    def _fetch_media_qualities(self, url, show_error=True):
         title, options = self._fetch_format_options(url)
+        # لو وصل رابط جديد أثناء الجلب، النتيجة دي بتاعة رابط قديم — نتجاهلها
+        # عشان ما نعرضش جودات فيديو على رابط فيديو تاني
+        if getattr(self, "_pending_fetch_url", None) != url:
+            self.root.after(0, lambda: self.fetch_btn.config(state="normal"))
+            return
         if not options:
             self.root.after(0, lambda: self.fetch_btn.config(state="normal"))
-            self.update_status("فشل في جلب الجودات")
-            self.root.after(
-                0, lambda: messagebox.showerror(
-                    "خطأ", "حدث خطأ أثناء جلب الجودات:\nتعذر الوصول للفيديو أو الموقع غير مدعوم"))
+            if show_error:
+                # المستخدم دوس "جلب الجودات" بنفسه — نوريه الخطأ في نافذة
+                self.update_status("فشل في جلب الجودات")
+                self.root.after(
+                    0, lambda: messagebox.showerror(
+                        "خطأ", "حدث خطأ أثناء جلب الجودات:\nتعذر الوصول للفيديو أو الموقع غير مدعوم"))
+            else:
+                # جلب أوتوماتيك من الإضافة: من غير نافذة خطأ — ممكن يكون
+                # رابط ملف مباشر من غير امتداد (زي رابط ZIP من GitHub)،
+                # والتحميل نفسه هيشتغل أول ما يدوس "بدء التحميل"
+                def _clear_combo():
+                    self.available_qualities.clear()
+                    self._qualities_url = None
+                    self.quality_combo["values"] = []
+                    self.quality_combo.set("")
+                self.root.after(0, _clear_combo)
+                self.update_status("وصل رابط من المتصفح — دوس بدء التحميل", 0)
             return
 
         self.available_qualities.clear()
