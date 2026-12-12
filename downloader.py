@@ -59,6 +59,8 @@ class DownloadManagerApp:
         # تتبّع مرحلة الدمج عشان نوري الوقت اللي مرّ فيها
         self._merging = False
         self._merge_start = 0
+        # عدد أجزاء التحميل المتوازي (المستخدم يختاره من القائمة، وبيتحفظ)
+        self._parts_value = 8
 
         # طابور التحميلات: قائمة مهام + عامل خلفي بينزّلها واحدة ورا التانية
         self.jobs = []
@@ -103,6 +105,14 @@ class DownloadManagerApp:
         self.quality_combo = ttk.Combobox(quality_frame, state="readonly", width=35)
         self.quality_combo.set("اختر الجودة بعد جلبها (أو اتركه للروابط المباشرة)")
         self.quality_combo.pack(side="left", fill="x", expand=True)
+
+        # عدد أجزاء التحميل المتوازي — أكثر = أسرع مع سيرفرات بتحدد سرعة الاتصال
+        ttk.Label(quality_frame, text="عدد الأجزاء:").pack(side="left", padx=(15, 5))
+        self.parts_combo = ttk.Combobox(quality_frame, state="readonly", width=5,
+                                        values=("4", "8", "16", "32"))
+        self.parts_combo.set("8")
+        self.parts_combo.pack(side="left")
+        self.parts_combo.bind("<<ComboboxSelected>>", self._on_parts_changed)
 
         # إطار مسار الحفظ
         path_frame = ttk.Frame(self.root, padding=(15, 10))
@@ -526,6 +536,23 @@ class DownloadManagerApp:
         self._save_window_state()
 
     # --- حفظ واسترجاع حالة النافذة (الحجم، التكبير، إخفاء القايمة) ---
+    # --- عدد أجزاء التحميل المتوازي ---
+    PARTS_CHOICES = (4, 8, 16, 32)
+
+    def _parts_count(self):
+        """عدد الأجزاء اللي اختاره المستخدم (بيتقرأ من خيوط التحميل،
+        فبنرجّع رقم محفوظ بدل ما نقرأ القائمة نفسها)."""
+        return self._parts_value if self._parts_value in self.PARTS_CHOICES else 8
+
+    def _on_parts_changed(self, event=None):
+        try:
+            self._parts_value = int(self.parts_combo.get())
+        except (TypeError, ValueError):
+            self._parts_value = 8
+        # نحفظ الاختيار فوراً عشان يفضل موجود بعد قفل البرنامج وفتحه
+        self._save_window_state()
+        self.update_status(f"عدد أجزاء التحميل: {self._parts_value}", 0)
+
     def _state_path(self):
         return os.path.join(os.path.expanduser("~"), ".miniidm_state.json")
 
@@ -542,6 +569,7 @@ class DownloadManagerApp:
                 "geometry": self.root.geometry(),
                 "zoomed": self.root.state() == "zoomed",
                 "queue_visible": self.queue_visible,
+                "parts": self._parts_value,
             }
             with open(self._state_path(), "w", encoding="utf-8") as f:
                 json.dump(state, f)
@@ -552,6 +580,9 @@ class DownloadManagerApp:
         saved = self._load_window_state()
         if not saved:
             return
+        if saved.get("parts") in self.PARTS_CHOICES:
+            self._parts_value = saved["parts"]
+            self.parts_combo.set(str(self._parts_value))
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
             self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
@@ -937,7 +968,7 @@ class DownloadManagerApp:
                     "progress_hooks": [progress_hook],
                     "postprocessor_hooks": [pp_hook],
                     "merge_output_format": "mp4",
-                    "concurrent_fragment_downloads": 8,
+                    "concurrent_fragment_downloads": self._parts_count(),
                     "ffmpeg_location": ffmpeg_path,
                     # الدمج بنسخ المسارات زي ما هي (من غير تحويل الصوت) — أسرع بكتير،
                     # والصوت أصلاً AAC (m4a) في أغلب فيديوهات يوتيوب
@@ -991,8 +1022,11 @@ class DownloadManagerApp:
                 self.update_status(text, 100)
             time.sleep(2)
 
-    def _download_direct_file(self, job, num_threads=8):
-        """تحميل ملف مباشر — مع استئناف لو فيه جزء نازل قبل كده، وإيقاف مؤقت."""
+    def _download_direct_file(self, job, num_threads=None):
+        """تحميل ملف مباشر — مع استئناف لو فيه جزء نازل قبل كده، وإيقاف مؤقت.
+        عدد الأجزاء من إعداد المستخدم (افتراضياً 8)."""
+        if num_threads is None:
+            num_threads = self._parts_count()
         url = job["url"]
         head = requests.head(url, allow_redirects=True, timeout=15)
         total_size = int(head.headers.get("content-length", 0))
