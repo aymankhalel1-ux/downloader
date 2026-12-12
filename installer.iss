@@ -8,6 +8,10 @@
 ;   4) المثبّت هيطلع في مجلد "installer": MiniIDM-Setup.exe
 ; ثبّته زي أي برنامج: معالج تثبيت، مجلد Program Files،
 ; أيقونة على سطح المكتب، وإلغاء تثبيت من لوحة التحكم.
+; المثبّت بيحط مع البرنامج مجلد الإضافة (extension) في نفس
+; مكان التثبيت، عشان بعد التثبيت تحمّل الإضافة من
+; chrome://extensions أو brave://extensions باختيار مجلد
+; extension اللي جوه مجلد البرنامج.
 ; ============================================================
 
 #define MyAppName "Mini IDM"
@@ -39,6 +43,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; مجلد إضافة المتصفح (Chrome و Brave) — يتركّب مع البرنامج
+Source: "extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

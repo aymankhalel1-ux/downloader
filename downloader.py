@@ -14,6 +14,18 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 import yt_dlp
 
+# أيقونة جنب الساعة (System Tray) — اختيارية: لو المكتبة مش موجودة
+# البرنامج بيشتغل عادي بس قفل النافذة بيقفل البرنامج خالص
+try:
+    import pystray
+    from PIL import Image, ImageDraw
+    _TRAY_AVAILABLE = True
+except Exception:
+    pystray = None
+    Image = None
+    ImageDraw = None
+    _TRAY_AVAILABLE = False
+
 
 def _find_ffmpeg():
     """يلاقي ffmpeg: من النظام أولاً، ولو مش موجود يدور جنب البرنامج/الـ exe
@@ -77,7 +89,14 @@ class DownloadManagerApp:
         self._build_ui()
         # استرجاع حالة النافذة والقايمة من آخر مرة (الحجم، التكبير، إخفاء القايمة)
         self._apply_saved_state()
+        # أيقونة جنب الساعة: قفل النافذة بيستخبى البرنامج في الخلفية
+        # والاعتراض يفضل شغال (زي IDM)، والإغلاق الحقيقي من قايمة الأيقونة
+        self._tray_icon = None
+        self._start_tray()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        if "--tray" in sys.argv and self._tray_icon is not None:
+            # التشغيل مع ويندوز: يبدأ مستخبي جنب الساعة
+            self.root.withdraw()
 
     def _build_ui(self):
         # إطار الرابط
@@ -173,6 +192,16 @@ class DownloadManagerApp:
         self.queue_tree.column("progress", width=70)
         self.queue_tree.pack(fill="both", expand=True)
 
+        # التشغيل التلقائي مع ويندوز (مستخبي جنب الساعة) — ويندوز بس
+        if sys.platform == "win32":
+            self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
+            ttk.Checkbutton(
+                self.root,
+                text="🚀 تشغيل مع ويندوز (مستخبي جنب الساعة)",
+                variable=self.autostart_var,
+                command=self._toggle_autostart,
+            ).pack(pady=(0, 2))
+
         # زر "عن البرنامج" + سطر المطوّر — زي بطاقة About في تطبيق العربية
         ttk.Button(self.root, text="ℹ️ عن البرنامج", command=self.show_about).pack(pady=(0, 2))
         ttk.Label(self.root, text="المطوّر: أيمن خليل — aymankhalel@hotmail.com").pack(pady=(0, 10))
@@ -183,6 +212,12 @@ class DownloadManagerApp:
             ext = "إضافة المتصفح: شغالة ✅ (افتح أي فيديو ودوس زرار التحميل)"
         else:
             ext = "إضافة المتصفح: مش شغالة (المنفذ مشغول)"
+        if self._tray_icon is not None:
+            tray = ("\n\nقفل النافذة بيستخبى البرنامج جنب الساعة ويكمّل شغل "
+                    "في الخلفية.\nالإغلاق الحقيقي: كليك يمين على الأيقونة "
+                    "← إغلاق البرنامج.")
+        else:
+            tray = ""
         messagebox.showinfo(
             "عن البرنامج",
             "Mini IDM — مدير التحميلات\n"
@@ -191,7 +226,7 @@ class DownloadManagerApp:
             "البريد الإلكتروني:\n"
             "aymankhalel@hotmail.com\n"
             "aymankhalel1@gmail.com\n\n"
-            + ext,
+            + ext + tray,
         )
 
     def choose_directory(self):
@@ -312,6 +347,12 @@ class DownloadManagerApp:
                     url = (q.get("url") or [""])[0].strip()
                     ok, msg = app._extension_open_url(url)
                     self._send_json({"ok": ok, "message": msg})
+                    return
+                if parsed.path == "/show":
+                    # نسخة تانية اتفتحت والبرنامج شغال في الخلفية:
+                    # نظهر النافذة بدل ما نفتح نسخة جديدة
+                    app.root.after(0, app._bring_to_front)
+                    self._send_json({"ok": True, "message": "تم إظهار البرنامج"})
                     return
                 self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
 
@@ -599,8 +640,101 @@ class DownloadManagerApp:
                 pass
 
     def _on_close(self):
+        """قفل النافذة (X): لو فيه أيقونة ساعة، البرنامج يستخبى في الخلفية
+        والاعتراض يفضل شغال — الإغلاق الحقيقي من قايمة الأيقونة."""
         self._save_window_state()
+        if self._tray_icon is not None:
+            self.root.withdraw()
+            self.update_status("البرنامج شغال في الخلفية جنب الساعة — "
+                               "دوس على الأيقونة عشان تفتحه")
+            return
         self.root.destroy()
+
+    def _exit_app(self):
+        """إغلاق حقيقي للبرنامج (من قايمة أيقونة الساعة)."""
+        self._save_window_state()
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.stop()
+            except Exception:
+                pass
+            self._tray_icon = None
+        self.root.destroy()
+
+    # --- أيقونة جنب الساعة (System Tray) ---
+    def _make_tray_image(self):
+        """أيقونة بسيطة مرسومة بالكود: مربع أزرق وسهم تحميل أبيض."""
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([2, 2, 62, 62], radius=14, fill=(26, 115, 232, 255))
+        # سهم لتحت
+        d.rectangle([27, 12, 37, 36], fill=(255, 255, 255, 255))
+        d.polygon([(18, 34), (46, 34), (32, 52)], fill=(255, 255, 255, 255))
+        return img
+
+    def _start_tray(self):
+        if not _TRAY_AVAILABLE:
+            return
+        try:
+            menu = pystray.Menu(
+                pystray.MenuItem("فتح البرنامج", self._tray_open, default=True),
+                pystray.MenuItem("إغلاق البرنامج", self._tray_exit),
+            )
+            # العنوان ASCII بس: بعض الأنظمة بتشفّر اسم الأيقونة latin-1
+            # وبتقع مع العربي أو الشرطة الطويلة
+            self._tray_icon = pystray.Icon(
+                "mini-idm", self._make_tray_image(), "Mini IDM", menu)
+            self._tray_icon.run_detached()
+        except Exception:
+            self._tray_icon = None
+
+    def _tray_open(self, icon=None, item=None):
+        # بيتنادى من خيط الأيقونة — نرجع لخيط الواجهة
+        self.root.after(0, self._bring_to_front)
+
+    def _tray_exit(self, icon=None, item=None):
+        self.root.after(0, self._exit_app)
+
+    # --- التشغيل التلقائي مع ويندوز ---
+    _AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    _AUTOSTART_NAME = "Mini IDM"
+
+    def _autostart_command(self):
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}" --tray'
+        script = os.path.abspath(__file__)
+        return f'"{sys.executable}" "{script}" --tray'
+
+    def _autostart_enabled(self):
+        if sys.platform != "win32":
+            return False
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                self._AUTOSTART_KEY) as key:
+                winreg.QueryValueEx(key, self._AUTOSTART_NAME)
+            return True
+        except Exception:
+            return False
+
+    def _toggle_autostart(self):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self._AUTOSTART_KEY,
+                                0, winreg.KEY_SET_VALUE) as key:
+                if self.autostart_var.get():
+                    winreg.SetValueEx(key, self._AUTOSTART_NAME, 0,
+                                      winreg.REG_SZ, self._autostart_command())
+                    self.update_status("التشغيل مع ويندوز: شغال ✅")
+                else:
+                    try:
+                        winreg.DeleteValue(key, self._AUTOSTART_NAME)
+                    except FileNotFoundError:
+                        pass
+                    self.update_status("التشغيل مع ويندوز: مقفول")
+        except Exception:
+            self.update_status("معرفتش أغيّر إعداد التشغيل مع ويندوز")
+            self.autostart_var.set(self._autostart_enabled())
 
     # --- أزرار التحكم في القايمة ---
     def _selected_job(self):
@@ -1127,7 +1261,32 @@ class DownloadManagerApp:
                         self._set_job_progress(job, f"جاري التحميل: {percent:.1f}%", percent)
 
 
+def _already_running():
+    """لو نسخة تانية من البرنامج شغالة (في الخلفية جنب الساعة)،
+    نظهر نافذتها ونرجع True عشان النسخة دي تقفل على طول."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen("http://127.0.0.1:8765/ping",
+                                    timeout=1) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("ok") and data.get("app") == "Mini IDM":
+            try:
+                urllib.request.urlopen("http://127.0.0.1:8765/show",
+                                       timeout=1).read()
+            except Exception:
+                pass
+            return True
+    except Exception:
+        pass
+    return False
+
+
 if __name__ == "__main__":
+    if _already_running():
+        sys.exit(0)
     root = tk.Tk()
     app = DownloadManagerApp(root)
     root.mainloop()
+    # ضمان إن العملية تقفل فعلاً حتى لو خيط مكتبة (أيقونة الساعة) علّق —
+    # حالة النافذة اتحفظت قبل القفل، والتحميلات الجزئية بتتكمل بعدين
+    os._exit(0)

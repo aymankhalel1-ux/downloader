@@ -6,8 +6,19 @@
 # (downloader.py already looks for a bundled ffmpeg next to the exe
 #  and inside the PyInstaller bundle folder, so no extra setup needed.)
 import os
+import sys
 
 block_cipher = None
+
+# pystray (أيقونة جنب الساعة) بيحمّل الـ backend بتاعه ديناميكياً،
+# فبنقوله لـ PyInstaller صراحة حسب نظام التشغيل اللي بيتبنى عليه
+_hiddenimports = []
+if sys.platform == 'win32':
+    _hiddenimports = ['pystray._win32']
+elif sys.platform == 'darwin':
+    _hiddenimports = ['pystray._darwin']
+else:
+    _hiddenimports = ['pystray._xorg']
 
 # Bundle ffmpeg if present: ffmpeg.exe on Windows, ffmpeg on Linux/macOS
 ffmpeg_binaries = []
@@ -21,7 +32,7 @@ a = Analysis(
     pathex=[],
     binaries=ffmpeg_binaries,
     datas=[],
-    hiddenimports=[],
+    hiddenimports=_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
