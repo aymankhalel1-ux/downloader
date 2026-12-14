@@ -374,8 +374,21 @@ class DownloadManagerApp:
         return "break"
 
     def open_save_folder(self):
-        """يفتح مجلد التحميل في مستكشف الملفات — زي IDM."""
+        """يفتح مجلد التحميل في مستكشف الملفات — زي IDM.
+        لو فيه تحميل محدد أو آخر تحميل معروف مكانه، يفتح مجلده هو
+        (مجلد التصنيف مثلاً) بدل مسار الحفظ العام."""
         folder = self.save_path
+        job = self._selected_job()
+        if job is None:
+            with self._queue_lock:
+                for candidate in reversed(self.jobs):
+                    if candidate.get("filepath"):
+                        job = candidate
+                        break
+        if job is not None and job.get("filepath"):
+            job_folder = os.path.dirname(job["filepath"])
+            if os.path.isdir(job_folder):
+                folder = job_folder
         if not os.path.isdir(folder):
             messagebox.showwarning("تنبيه", f"المجلد غير موجود:\n{folder}")
             return
@@ -1580,24 +1593,37 @@ class DownloadManagerApp:
         content_type = info.get("content_type", "")
 
         filename = self._direct_filename(url, info)
-        job["title"] = filename
         folder = self._target_dir(filename, content_type)
         filepath = os.path.join(folder, filename)
-        # توافق مع النسخ القديمة: لو فيه ملف أو جزء في مسار الحفظ نفسه
-        # (قبل التصنيف) نكمّل عليه بدل ما نبدأ من الصفر في مجلد التصنيف
+        # توافق مع النسخ القديمة: لو فيه جزء ناقص في مسار الحفظ نفسه
+        # (قبل التصنيف) نكمّل عليه بدل ما نبدأ من الصفر في مجلد التصنيف.
+        # ملف كامل قديم في مسار الحفظ ما يوقفش تحميل جديد لنفس الاسم —
+        # اللي على السيرفر ممكن يكون نسخة أحدث (زي ZIP المشروع من GitHub).
         if folder != self.save_path:
             root_path = os.path.join(self.save_path, filename)
+            root_partial = os.path.exists(root_path + ".part") or (
+                os.path.exists(root_path) and total_size > 0
+                and 0 < os.path.getsize(root_path) < total_size)
             if (not os.path.exists(filepath)
                     and not os.path.exists(filepath + ".part")
-                    and (os.path.exists(root_path)
-                         or os.path.exists(root_path + ".part"))):
+                    and root_partial):
                 filepath = root_path
 
         existing = os.path.getsize(filepath) if os.path.exists(filepath) else 0
-        if total_size > 0 and existing >= total_size:
-            # الملف موجود كامل أصلاً — مفيش حاجة تنزل
-            job["progress"] = 100.0
-            return
+        if existing > 0 and (total_size == 0 or existing >= total_size) \
+                and not os.path.exists(filepath + ".part"):
+            # فيه ملف كامل بنفس الاسم في مجلد الهدف — ما نقولش "اكتمل"
+            # من غير ما ننزّل، عشان النسخة الجديدة ممكن تختلف عن القديمة.
+            # ننزّل باسم مرقّم زي المتصفح: name (1).ext
+            stem, ext = os.path.splitext(filepath)
+            counter = 1
+            while os.path.exists(f"{stem} ({counter}){ext}") \
+                    or os.path.exists(f"{stem} ({counter}){ext}.part"):
+                counter += 1
+            filepath = f"{stem} ({counter}){ext}"
+            existing = 0
+        job["title"] = os.path.basename(filepath)
+        job["filepath"] = filepath
         if existing > 0 and total_size > 0 and accept_ranges:
             # ملف نهائي ناقص من نسخة قديمة — نكمّله بخيط واحد زي قبل كده
             self._download_single_thread(job, filepath, start_from=existing,
