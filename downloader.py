@@ -54,6 +54,78 @@ class _Paused(Exception):
     عشان الاستئناف يكمّل من مكان ما وقف."""
 
 
+class _TokenBucket:
+    """حد سرعة إجمالي آمن خيطياً: كل خيوط التحميل المباشر بتسحب من نفس
+    الدلو، فالمجموع ما يعدّيش الحد اللي اختاره المستخدم."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._rate = 0          # بايت/ثانية — صفر يعني بدون حد
+        self._tokens = 0.0
+        self._updated = time.monotonic()
+
+    def set_rate(self, bytes_per_sec):
+        with self._lock:
+            self._rate = max(0, int(bytes_per_sec or 0))
+            self._tokens = 0.0
+            self._updated = time.monotonic()
+
+    def acquire(self, count, pause_event=None):
+        """يستنى لحد ما يبقى مسموح بكتابة count بايت. لو المستخدم وقّف
+        التحميل أثناء الانتظار بيرمي _Paused على طول."""
+        while True:
+            if pause_event is not None and pause_event.is_set():
+                raise _Paused()
+            with self._lock:
+                if self._rate <= 0:
+                    return
+                now = time.monotonic()
+                # الدلو بيتملى بمعدل الحد، وبسعة ثانية واحدة بالكتير
+                # عشان ما يحصلش دفعة كبيرة بعد فترة سكون
+                self._tokens = min(float(self._rate),
+                                   self._tokens + (now - self._updated) * self._rate)
+                self._updated = now
+                if self._tokens >= count:
+                    self._tokens -= count
+                    return
+                wait = (count - self._tokens) / self._rate
+            time.sleep(min(max(wait, 0.01), 0.25))
+
+
+def _sanitize_filename(name):
+    """ينضّف اسم ملف جاي من السيرفر أو الرابط: يفك ترميز URL، يشيل أي
+    مسارات أو رموز خطرة على ويندوز، ويمنع الأسماء الفاضية أو النقط."""
+    name = urllib.parse.unquote(name or "")
+    name = name.replace("\\", "/").split("/")[-1].strip()
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
+    name = name.strip(" .")
+    if not name or name in (".", ".."):
+        return "downloaded_file"
+    # أسماء محجوزة في ويندوز (CON, PRN, AUX, NUL, COM1...) ما تنفعش اسم ملف
+    stem = name.split(".")[0].upper()
+    if stem in ("CON", "PRN", "AUX", "NUL") or re.fullmatch(r"(COM|LPT)[1-9]", stem):
+        name = "_" + name
+    return name
+
+
+def _filename_from_disposition(header):
+    """يطلع اسم الملف من Content-Disposition (بيدعم filename*=UTF-8''...)."""
+    if not header:
+        return None
+    m = re.search(r"filename\*\s*=\s*([^;]+)", header, re.IGNORECASE)
+    if m:
+        value = m.group(1).strip().strip('"')
+        # الشكل: UTF-8''اسم%20الملف
+        parts = value.split("''", 1)
+        if len(parts) == 2:
+            value = parts[1]
+        return _sanitize_filename(value)
+    m = re.search(r'filename\s*=\s*("[^"]*"|[^;]+)', header, re.IGNORECASE)
+    if m:
+        return _sanitize_filename(m.group(1).strip().strip('"'))
+    return None
+
+
 class DownloadManagerApp:
     def __init__(self, root):
         self.root = root
@@ -73,11 +145,18 @@ class DownloadManagerApp:
         self._merge_start = 0
         # عدد أجزاء التحميل المتوازي (المستخدم يختاره من القائمة، وبيتحفظ)
         self._parts_value = 8
+        # كام تحميل يشتغل في نفس الوقت (1/2/3 — الافتراضي 1 زي قبل كده)
+        self._concurrent_value = 1
+        # حد السرعة بالميجا/ثانية (صفر = بدون حد)
+        self._speed_limit_mbps = 0.0
+        self._rate_limiter = _TokenBucket()
+        # تصنيف تلقائي في مجلدات تحت مسار الحفظ (مضغوط/برامج/فيديو...)
+        self._categorize = True
 
-        # طابور التحميلات: قائمة مهام + عامل خلفي بينزّلها واحدة ورا التانية
+        # طابور التحميلات: قائمة مهام + موزّع خلفي بيشغّل لحد العدد المختار بالتوازي
         self.jobs = []
         self._job_counter = 0
-        self._active_job = None
+        self._active_jobs = set()
         self._queue_lock = threading.Lock()
         self._ui_refresh_pending = False
         threading.Thread(target=self._queue_worker, daemon=True).start()
@@ -97,6 +176,23 @@ class DownloadManagerApp:
         if "--tray" in sys.argv and self._tray_icon is not None:
             # التشغيل مع ويندوز: يبدأ مستخبي جنب الساعة
             self.root.withdraw()
+
+    @property
+    def _active_job(self):
+        """أول مهمة شغالة دلوقتي (للأزرار من غير تحديد صف) أو None."""
+        with self._queue_lock:
+            for job in self.jobs:
+                if job["id"] in self._active_jobs and not job["removed"]:
+                    return job
+        return None
+
+    @_active_job.setter
+    def _active_job(self, job):
+        with self._queue_lock:
+            if job is None:
+                self._active_jobs.clear()
+            else:
+                self._active_jobs.add(job["id"])
 
     def _build_ui(self):
         # إطار الرابط
@@ -132,6 +228,30 @@ class DownloadManagerApp:
         self.parts_combo.set("8")
         self.parts_combo.pack(side="left")
         self.parts_combo.bind("<<ComboboxSelected>>", self._on_parts_changed)
+
+        # إعدادات إضافية: تحميلات متزامنة + حد سرعة + تصنيف تلقائي
+        settings_frame = ttk.Frame(self.root, padding=(15, 0))
+        settings_frame.pack(fill="x")
+
+        ttk.Label(settings_frame, text="تحميلات في نفس الوقت:").pack(side="left", padx=(0, 5))
+        self.concurrent_combo = ttk.Combobox(settings_frame, state="readonly", width=4,
+                                             values=("1", "2", "3"))
+        self.concurrent_combo.set("1")
+        self.concurrent_combo.pack(side="left", padx=(0, 15))
+        self.concurrent_combo.bind("<<ComboboxSelected>>", self._on_concurrent_changed)
+
+        ttk.Label(settings_frame, text="حد السرعة (ميجا/ث):").pack(side="left", padx=(0, 5))
+        self.speed_combo = ttk.Combobox(
+            settings_frame, state="readonly", width=9,
+            values=("بدون حد", "0.5", "1", "2", "5", "10"))
+        self.speed_combo.set("بدون حد")
+        self.speed_combo.pack(side="left", padx=(0, 15))
+        self.speed_combo.bind("<<ComboboxSelected>>", self._on_speed_changed)
+
+        self.categorize_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(settings_frame, text="تصنيف تلقائي في مجلدات",
+                        variable=self.categorize_var,
+                        command=self._on_categorize_changed).pack(side="left")
 
         # إطار مسار الحفظ
         path_frame = ttk.Frame(self.root, padding=(15, 10))
@@ -273,13 +393,197 @@ class DownloadManagerApp:
         return "youtube.com" in url or "youtu.be" in url
 
     # امتدادات الملفات المباشرة — الروابط دي تنزل بالتحميل المتعدد مش بأداة الفيديو
-    DIRECT_EXTS = (".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov", ".zip", ".rar", ".7z",
-                   ".exe", ".msi", ".apk", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
-                   ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".gif", ".iso", ".tar", ".gz")
+    DIRECT_EXTS = (".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".wmv",
+                   ".flv", ".ts", ".mts", ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz",
+                   ".bz2", ".xz", ".zst", ".exe", ".msi", ".cab", ".appx", ".appxbundle",
+                   ".msix", ".msixbundle", ".dmg", ".pkg", ".deb", ".rpm", ".apk",
+                   ".crx", ".xpi", ".bin", ".img", ".iso", ".pdf", ".doc", ".docx",
+                   ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf",
+                   ".csv", ".epub", ".mobi", ".jpg", ".jpeg", ".png", ".gif", ".webp",
+                   ".flac", ".wav", ".ogg", ".m4a", ".aac", ".wma", ".torrent")
+
+    # مجلدات التصنيف التلقائي حسب الامتداد — زي تصنيفات IDM
+    CATEGORY_EXTS = {
+        "مضغوط": (".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst"),
+        "برامج": (".exe", ".msi", ".cab", ".appx", ".appxbundle", ".msix",
+                  ".msixbundle", ".dmg", ".pkg", ".deb", ".rpm", ".apk", ".crx",
+                  ".xpi", ".bin", ".img", ".iso", ".torrent"),
+        "فيديو": (".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".wmv",
+                  ".flv", ".ts", ".mts"),
+        "صوت": (".mp3", ".flac", ".wav", ".ogg", ".m4a", ".aac", ".wma"),
+        "مستندات": (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+                    ".odt", ".ods", ".odp", ".rtf", ".csv", ".epub", ".mobi"),
+        "صور": (".jpg", ".jpeg", ".png", ".gif", ".webp"),
+    }
+
+    # أنواع محتوى من السيرفر معناها "ده ملف" مش صفحة ويب
+    _DIRECT_CONTENT_TYPES = (
+        "application/octet-stream", "application/zip", "application/x-rar-compressed",
+        "application/vnd.rar", "application/x-7z-compressed", "application/gzip",
+        "application/x-gzip", "application/x-tar", "application/x-bzip2",
+        "application/x-xz", "application/zstd", "application/pdf",
+        "application/msword", "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument",
+        "application/vnd.oasis.opendocument", "application/epub+zip",
+        "application/x-mobipocket-ebook", "application/x-msdownload",
+        "application/x-msi", "application/vnd.microsoft.portable-executable",
+        "application/vnd.ms-appx", "application/vnd.ms-appx.bundle",
+        "application/appx", "application/appxbundle", "application/msix",
+        "application/msixbundle", "application/vnd.android.package-archive",
+        "application/x-apple-diskimage", "application/x-debian-package",
+        "application/x-rpm", "application/x-iso9660-image",
+        "application/x-bittorrent", "application/x-chrome-extension",
+    )
+    # امتداد يتلزق في اسم الملف لو السيرفر بعت نوع معروف والاسم من غير امتداد
+    _CONTENT_TYPE_EXT = {
+        "application/zip": ".zip", "application/x-rar-compressed": ".rar",
+        "application/vnd.rar": ".rar", "application/x-7z-compressed": ".7z",
+        "application/gzip": ".gz", "application/x-tar": ".tar",
+        "application/pdf": ".pdf", "application/epub+zip": ".epub",
+        "application/vnd.android.package-archive": ".apk",
+        "application/x-iso9660-image": ".iso", "video/mp4": ".mp4",
+        "audio/mpeg": ".mp3",
+    }
 
     def _looks_like_direct_file(self, url):
         path = url.split("?")[0].split("#")[0].lower()
         return path.endswith(self.DIRECT_EXTS)
+
+    def _category_for(self, filename="", content_type=""):
+        """اسم مجلد التصنيف لملف: بالامتداد الأول، ولو مش معروف بنوع المحتوى."""
+        lower = (filename or "").lower()
+        for category, exts in self.CATEGORY_EXTS.items():
+            if lower.endswith(exts):
+                return category
+        ctype = (content_type or "").split(";")[0].strip().lower()
+        if ctype.startswith("video/"):
+            return "فيديو"
+        if ctype.startswith("audio/"):
+            return "صوت"
+        if ctype.startswith("image/"):
+            return "صور"
+        if ctype in ("application/zip", "application/x-rar-compressed",
+                     "application/vnd.rar", "application/x-7z-compressed",
+                     "application/gzip", "application/x-gzip", "application/x-tar",
+                     "application/x-bzip2", "application/x-xz", "application/zstd"):
+            return "مضغوط"
+        if ctype in ("application/pdf", "application/msword",
+                     "application/epub+zip") or "officedocument" in ctype \
+                or "opendocument" in ctype:
+            return "مستندات"
+        if ctype.startswith("application/") and ctype != "application/octet-stream":
+            return "برامج"
+        return "أخرى"
+
+    def _target_dir(self, filename="", content_type="", media_kind=None):
+        """المجلد اللي الملف هينزل فيه: مسار الحفظ نفسه لو التصنيف مقفول،
+        أو مجلد التصنيف تحته (بيتنشئ وقت الحاجة بس) لو شغال."""
+        if not self._categorize:
+            return self.save_path
+        category = media_kind or self._category_for(filename, content_type)
+        folder = os.path.join(self.save_path, category)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except Exception:
+            return self.save_path
+        return folder
+
+    def _head_info(self, url):
+        """يجيب معلومات الملف من السيرفر من غير ما ينزّله: HEAD الأول، ولو
+        السيرفر رفضه أو فشل نجرب GET بطلب بايت واحد ونقفل على طول.
+        يرجع قاموس أو None لو معرفناش نوصل."""
+        response = None
+        try:
+            response = requests.head(url, allow_redirects=True, timeout=6)
+            if response.status_code >= 400:
+                response.close()
+                response = None
+        except Exception:
+            response = None
+        if response is None:
+            try:
+                response = requests.get(url, headers={"Range": "bytes=0-0"},
+                                        stream=True, timeout=6)
+                if response.status_code >= 400:
+                    response.close()
+                    return None
+            except Exception:
+                return None
+        try:
+            headers = response.headers
+            total = 0
+            content_range = headers.get("content-range", "")
+            m = re.search(r"/(\d+)\s*$", content_range or "")
+            if m:
+                total = int(m.group(1))
+            elif response.request.method == "HEAD" or response.status_code == 200:
+                total = int(headers.get("content-length", 0) or 0)
+            info = {
+                "final_url": response.url or url,
+                "filename": _filename_from_disposition(
+                    headers.get("content-disposition", "")),
+                "disposition": (headers.get("content-disposition", "") or "").lower(),
+                "content_type": (headers.get("content-type", "") or "")
+                                .split(";")[0].strip().lower(),
+                "total_size": total,
+                "accept_ranges": (headers.get("accept-ranges", "") or "").lower() == "bytes"
+                                 or response.status_code == 206,
+            }
+            # سيرفرات بتدعم Range بس ما بتعلنش في HEAD — نتأكد بطلب بايت
+            # واحد عشان التقسيم الديناميكي يشتغل عليها برضه
+            looks_file = (self._looks_like_direct_file(info["final_url"])
+                          or (info["filename"] or "").lower().endswith(self.DIRECT_EXTS)
+                          or info["content_type"] in self._DIRECT_CONTENT_TYPES
+                          or info["content_type"].startswith(("video/", "audio/")))
+            if not info["accept_ranges"] and looks_file \
+                    and response.request.method == "HEAD":
+                try:
+                    probe = requests.get(url, headers={"Range": "bytes=0-0"},
+                                         stream=True, timeout=6)
+                    try:
+                        if probe.status_code == 206:
+                            info["accept_ranges"] = True
+                            m2 = re.search(r"/(\d+)\s*$",
+                                           probe.headers.get("content-range", "") or "")
+                            if m2 and not info["total_size"]:
+                                info["total_size"] = int(m2.group(1))
+                    finally:
+                        probe.close()
+                except Exception:
+                    pass
+            return info
+        except Exception:
+            return None
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
+
+    def _probe_direct_file(self, url):
+        """لرابط من غير امتداد معروف: يسأل السيرفر ده ملف ولا صفحة؟
+        يرجع معلومات الملف لو ملف مباشر (زي ZIP من GitHub أو msix برابط
+        من غير امتداد)، وNone لو صفحة (text/html) أو معرفناش — وساعتها
+        السلوك الحالي بيكمّل زي ما هو."""
+        info = self._head_info(url)
+        if not info:
+            return None
+        filename = info["filename"] or ""
+        if filename and filename.lower().endswith(self.DIRECT_EXTS):
+            return info
+        if self._looks_like_direct_file(info["final_url"]):
+            return info
+        ctype = info["content_type"]
+        if ctype in ("text/html", "application/xhtml+xml", "application/json",
+                     "text/plain", "text/javascript", "application/javascript"):
+            return None
+        if "attachment" in info["disposition"]:
+            return info
+        if ctype.startswith(("video/", "audio/", "image/")):
+            return info
+        if ctype in self._DIRECT_CONTENT_TYPES:
+            return info
+        return None
 
     def _probe_media(self, url):
         """يفحص الرابط بأداة الفيديو: يرجع معلومات الفيديو لو الموقع مدعوم، وإلا None."""
@@ -295,14 +599,24 @@ class DownloadManagerApp:
         return None
 
     def _download_auto(self, job):
-        """يختار طريقة التحميل لوحده: فيديو (أي موقع مدعوم) أو ملف مباشر."""
+        """يختار طريقة التحميل لوحده: فيديو (أي موقع مدعوم) أو ملف مباشر.
+        الرابط اللي من غير امتداد بنسأل السيرفر عنه الأول (ملف ولا صفحة؟)
+        قبل فحص أداة الفيديو — صفحات الفيديو text/html بتفضل تروح للميديا."""
         url = job["url"]
+        job.pop("_probe", None)
         if self._looks_like_direct_file(url):
             self._download_direct_file(job)
-        elif self.is_youtube_url(url) or self._probe_media(url):
+        elif self.is_youtube_url(url):
             self._download_media(job)
         else:
-            self._download_direct_file(job)
+            probe = self._probe_direct_file(url)
+            if probe:
+                job["_probe"] = probe
+                self._download_direct_file(job)
+            elif self._probe_media(url):
+                self._download_media(job)
+            else:
+                self._download_direct_file(job)
 
     # ================= إضافة المتصفح =================
     EXTENSION_PORT = 8765   # منفذ محلي بس (127.0.0.1) — الإضافة بتكلم البرنامج منه
@@ -465,31 +779,48 @@ class DownloadManagerApp:
         self._refresh_queue_ui()
         return job
 
-    def _next_waiting_job(self):
-        with self._queue_lock:
-            for job in self.jobs:
-                if not job["removed"] and job["status"] == "waiting":
-                    return job
-        return None
+    CONCURRENT_CHOICES = (1, 2, 3)
+
+    def _concurrent_count(self):
+        return self._concurrent_value if self._concurrent_value in self.CONCURRENT_CHOICES else 1
 
     def _queue_worker(self):
-        """عامل خلفي: ياخد أول مهمة منتظرة وينزّلها، واحدة ورا التانية."""
+        """موزّع خلفي: يشغّل مهام منتظرة بالتوازي لحد العدد اللي اختاره
+        المستخدم (الافتراضي 1 — واحدة ورا التانية زي قبل كده بالظبط)."""
         while True:
-            job = self._next_waiting_job()
-            if job is None:
-                time.sleep(0.5)
-                continue
-            self._run_job(job)
+            to_start = []
+            with self._queue_lock:
+                slots = self._concurrent_count() - len(self._active_jobs)
+                if slots > 0:
+                    for job in self.jobs:
+                        if slots <= 0:
+                            break
+                        if not job["removed"] and job["status"] == "waiting":
+                            # نحجز المهمة فوراً عشان ما تتاخدش مرتين
+                            job["status"] = "downloading"
+                            job["status_text"] = "جاري التحميل..."
+                            self._active_jobs.add(job["id"])
+                            to_start.append(job)
+                            slots -= 1
+            for job in to_start:
+                threading.Thread(target=self._run_job, args=(job,),
+                                 daemon=True).start()
+            time.sleep(0.3)
 
     def _run_job(self, job):
-        self._active_job = job
+        with self._queue_lock:
+            self._active_jobs.add(job["id"])
         job["attempts"] += 1
         job["status"] = "downloading"
         job["status_text"] = "جاري التحميل..."
         job["pause_event"].clear()
         self._refresh_queue_ui()
-        # تحديد المهمة الشغالة في القايمة عشان أزرار الإيقاف/المتابعة تشتغل عليها على طول
-        self.root.after(0, lambda: self.queue_tree.selection_set(str(job["id"])))
+        # تحديد المهمة الشغالة في القايمة عشان أزرار الإيقاف/المتابعة تشتغل
+        # عليها على طول — بس لو هي الوحيدة الشغالة، عشان التحديد ما يتنططش
+        with self._queue_lock:
+            only_active = len(self._active_jobs) == 1
+        if only_active:
+            self.root.after(0, lambda: self.queue_tree.selection_set(str(job["id"])))
         try:
             self._download_auto(job)
             if job["removed"]:
@@ -512,16 +843,22 @@ class DownloadManagerApp:
                 job["status"] = "retrying"
                 job["status_text"] = f"إعادة محاولة ({job['attempts']}/{self.MAX_ATTEMPTS})..."
                 self._refresh_queue_ui()
-                time.sleep(self.RETRY_DELAY)
-                if not job["removed"]:
-                    job["status"] = "waiting"
+                # الانتظار قبل إعادة المحاولة في خيط جانبي عشان ما يحجزش
+                # مكان تحميل متزامن على الفاضي
+                def _requeue():
+                    time.sleep(self.RETRY_DELAY)
+                    if not job["removed"] and job["status"] == "retrying":
+                        job["status"] = "waiting"
+                        job["status_text"] = "في الانتظار"
+                        self._refresh_queue_ui()
+                threading.Thread(target=_requeue, daemon=True).start()
             else:
                 job["status"] = "failed"
                 job["status_text"] = f"فشل ❌: {str(e)[:60]}"
                 self.update_status("فشل التحميل", job["progress"])
         finally:
-            if self._active_job is job:
-                self._active_job = None
+            with self._queue_lock:
+                self._active_jobs.discard(job["id"])
             self._refresh_queue_ui()
 
     def _set_job_progress(self, job, text, progress=None):
@@ -594,6 +931,38 @@ class DownloadManagerApp:
         self._save_window_state()
         self.update_status(f"عدد أجزاء التحميل: {self._parts_value}", 0)
 
+    SPEED_CHOICES = (0.0, 0.5, 1.0, 2.0, 5.0, 10.0)
+
+    def _on_concurrent_changed(self, event=None):
+        try:
+            self._concurrent_value = int(self.concurrent_combo.get())
+        except (TypeError, ValueError):
+            self._concurrent_value = 1
+        self._save_window_state()
+        self.update_status(
+            f"تحميلات في نفس الوقت: {self._concurrent_value} "
+            "(بيتطبق على المهام الجديدة)", 0)
+
+    def _on_speed_changed(self, event=None):
+        text = self.speed_combo.get()
+        try:
+            self._speed_limit_mbps = 0.0 if text == "بدون حد" else float(text)
+        except (TypeError, ValueError):
+            self._speed_limit_mbps = 0.0
+        self._rate_limiter.set_rate(self._speed_limit_mbps * 1024 * 1024)
+        self._save_window_state()
+        if self._speed_limit_mbps > 0:
+            self.update_status(f"حد السرعة: {self._speed_limit_mbps:g} ميجا/ثانية", 0)
+        else:
+            self.update_status("حد السرعة: بدون حد", 0)
+
+    def _on_categorize_changed(self):
+        self._categorize = bool(self.categorize_var.get())
+        self._save_window_state()
+        self.update_status(
+            "التصنيف التلقائي في مجلدات: شغال ✅" if self._categorize
+            else "التصنيف التلقائي: مقفول — كل حاجة في مسار الحفظ", 0)
+
     def _state_path(self):
         return os.path.join(os.path.expanduser("~"), ".miniidm_state.json")
 
@@ -611,6 +980,9 @@ class DownloadManagerApp:
                 "zoomed": self.root.state() == "zoomed",
                 "queue_visible": self.queue_visible,
                 "parts": self._parts_value,
+                "concurrent": self._concurrent_value,
+                "speed_limit_mbps": self._speed_limit_mbps,
+                "categorize": self._categorize,
             }
             with open(self._state_path(), "w", encoding="utf-8") as f:
                 json.dump(state, f)
@@ -624,6 +996,17 @@ class DownloadManagerApp:
         if saved.get("parts") in self.PARTS_CHOICES:
             self._parts_value = saved["parts"]
             self.parts_combo.set(str(self._parts_value))
+        if saved.get("concurrent") in self.CONCURRENT_CHOICES:
+            self._concurrent_value = saved["concurrent"]
+            self.concurrent_combo.set(str(self._concurrent_value))
+        if saved.get("speed_limit_mbps") in self.SPEED_CHOICES:
+            self._speed_limit_mbps = float(saved["speed_limit_mbps"])
+            self.speed_combo.set("بدون حد" if self._speed_limit_mbps == 0
+                                 else f"{self._speed_limit_mbps:g}")
+            self._rate_limiter.set_rate(self._speed_limit_mbps * 1024 * 1024)
+        if isinstance(saved.get("categorize"), bool):
+            self._categorize = saved["categorize"]
+            self.categorize_var.set(self._categorize)
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
             self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
@@ -760,7 +1143,7 @@ class DownloadManagerApp:
             return
         if job["status"] == "downloading":
             job["pause_event"].set()
-            self.update_status("جاري إيقاف التحميل...", None)
+            self.update_status(f"جاري إيقاف التحميل: {job['title'][:40]}...", None)
         elif job["status"] == "waiting":
             job["status"] = "paused"
             job["status_text"] = "متوقف مؤقتاً ⏸"
@@ -1082,23 +1465,31 @@ class DownloadManagerApp:
                 pass
 
         def pp_hook(d):
-            """يتنده لما معالج ما بعد التحميل يبدأ/يخلص — الدمج الحقيقي بس."""
+            """يتنده لما معالج ما بعد التحميل يبدأ/يخلص — الدمج الحقيقي بس.
+            حالة الدمج لكل مهمة لوحدها عشان التحميلات المتزامنة ما تلخبطش بعض."""
             if d.get("postprocessor") == "Merger":
                 if d.get("status") == "started":
-                    self._merging = True
-                    self._merge_start = time.time()
+                    job["_merging"] = True
+                    job["_merge_start"] = time.time()
                     self._set_job_progress(job, "جاري دمج الصوت والصورة...", 100)
                     threading.Thread(target=self._merge_status_loop, args=(job,),
                                      daemon=True).start()
                 elif d.get("status") == "finished":
-                    self._merging = False
+                    job["_merging"] = False
+
+        # مجلد التصنيف: فيديو، أو صوت لو الاختيار صوت فقط
+        media_kind = "صوت" if (selected_label or "").startswith("صوت فقط") else "فيديو"
+        out_dir = self._target_dir(media_kind=media_kind)
+        # حد السرعة للميديا بيروح لـ yt-dlp نفسه
+        ratelimit = int(self._speed_limit_mbps * 1024 * 1024) \
+            if self._speed_limit_mbps > 0 else None
 
         try:
             if ffmpeg_path:
                 # المسار العادي: فيديو وصوت منفصلين ثم دمج بـ ffmpeg (مثبّت أو مضمّن مع البرنامج)
                 ydl_opts = {
                     "format": format_code,
-                    "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
+                    "outtmpl": os.path.join(out_dir, "%(title)s.%(ext)s"),
                     "progress_hooks": [progress_hook],
                     "postprocessor_hooks": [pp_hook],
                     "merge_output_format": "mp4",
@@ -1111,6 +1502,8 @@ class DownloadManagerApp:
                     },
                     "quiet": True,
                 }
+                if ratelimit:
+                    ydl_opts["ratelimit"] = ratelimit
                 with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                     ydl.download([url])
             else:
@@ -1128,10 +1521,12 @@ class DownloadManagerApp:
                     ready_format = f"best[height<={height}][ext=mp4]/best[height<={height}]/best"
                 ydl_opts = {
                     "format": ready_format,
-                    "outtmpl": os.path.join(self.save_path, "%(title)s.%(ext)s"),
+                    "outtmpl": os.path.join(out_dir, "%(title)s.%(ext)s"),
                     "progress_hooks": [progress_hook],
                     "quiet": True,
                 }
+                if ratelimit:
+                    ydl_opts["ratelimit"] = ratelimit
                 try:
                     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                         ydl.download([url])
@@ -1143,122 +1538,371 @@ class DownloadManagerApp:
                         "ثبّت ffmpeg بالأمر: winget install Gyan.FFmpeg"
                     )
         finally:
-            self._merging = False
+            job["_merging"] = False
 
     def _merge_status_loop(self, job=None):
         """يحدّث سطر الحالة كل ثانيتين بوقت الدمج المنقضي لحد ما الدمج يخلص."""
-        while self._merging:
-            elapsed = int(time.time() - self._merge_start)
+        while job is not None and job.get("_merging"):
+            elapsed = int(time.time() - job.get("_merge_start", time.time()))
             text = f"جاري دمج الصوت والصورة... (مرّت {elapsed} ثانية)"
-            if job is not None:
-                self._set_job_progress(job, text, 100)
-            else:
-                self.update_status(text, 100)
+            self._set_job_progress(job, text, 100)
             time.sleep(2)
 
+    # أصغر قطعة قابلة للتقسيم في التحميل الديناميكي — أصغر من كده
+    # الاتصال اللي شغال عليها يكمّلها لوحده من غير مساعدة
+    MIN_SEGMENT = 1024 * 1024
+
+    def _direct_filename(self, url, info):
+        """اسم الملف النهائي: من Content-Disposition لو السيرفر بعته،
+        وإلا من آخر الرابط (بعد التحويلات)، منضّف ومفكوك الترميز."""
+        filename = (info or {}).get("filename")
+        if not filename:
+            final_url = (info or {}).get("final_url") or url
+            path = urllib.parse.urlparse(final_url).path
+            filename = _sanitize_filename(path.rstrip("/").split("/")[-1])
+        # اسم من غير امتداد ونوع المحتوى معروف — نلزق الامتداد الصح
+        if "." not in filename:
+            ext = self._CONTENT_TYPE_EXT.get((info or {}).get("content_type", ""))
+            if ext:
+                filename += ext
+        return filename
+
     def _download_direct_file(self, job, num_threads=None):
-        """تحميل ملف مباشر — مع استئناف لو فيه جزء نازل قبل كده، وإيقاف مؤقت.
-        عدد الأجزاء من إعداد المستخدم (افتراضياً 8)."""
+        """تحميل ملف مباشر بتقسيم ديناميكي زي IDM، مع استئناف وإيقاف مؤقت.
+        التحميل بيروح لملف .part وملف حالة جانبي، والاسم النهائي ما بيظهرش
+        غير لما الملف يكتمل فعلاً — فمفيش ملف ناقص بيبان كأنه كامل."""
         if num_threads is None:
             num_threads = self._parts_count()
         url = job["url"]
-        head = requests.head(url, allow_redirects=True, timeout=15)
-        total_size = int(head.headers.get("content-length", 0))
-        accept_ranges = head.headers.get("accept-ranges", "").lower()
+        info = job.pop("_probe", None) or self._head_info(url) or {}
+        total_size = int(info.get("total_size") or 0)
+        accept_ranges = bool(info.get("accept_ranges"))
+        content_type = info.get("content_type", "")
 
-        filename = url.split("/")[-1].split("?")[0] or "downloaded_file"
-        filepath = os.path.join(self.save_path, filename)
+        filename = self._direct_filename(url, info)
         job["title"] = filename
+        folder = self._target_dir(filename, content_type)
+        filepath = os.path.join(folder, filename)
+        # توافق مع النسخ القديمة: لو فيه ملف أو جزء في مسار الحفظ نفسه
+        # (قبل التصنيف) نكمّل عليه بدل ما نبدأ من الصفر في مجلد التصنيف
+        if folder != self.save_path:
+            root_path = os.path.join(self.save_path, filename)
+            if (not os.path.exists(filepath)
+                    and not os.path.exists(filepath + ".part")
+                    and (os.path.exists(root_path)
+                         or os.path.exists(root_path + ".part"))):
+                filepath = root_path
 
         existing = os.path.getsize(filepath) if os.path.exists(filepath) else 0
         if total_size > 0 and existing >= total_size:
             # الملف موجود كامل أصلاً — مفيش حاجة تنزل
             job["progress"] = 100.0
             return
-        if existing > 0 and accept_ranges == "bytes" and total_size > 0:
-            # استئناف: نكمّل من مكان ما وقفنا (بخيط واحد عشان نضمن سلامة الملف)
+        if existing > 0 and total_size > 0 and accept_ranges:
+            # ملف نهائي ناقص من نسخة قديمة — نكمّله بخيط واحد زي قبل كده
             self._download_single_thread(job, filepath, start_from=existing,
-                                         total_size=total_size)
+                                         total_size=total_size, use_part=False)
             return
 
-        if accept_ranges != "bytes" or total_size < 1024 * 1024:
-            self._download_single_thread(job, filepath)
+        if not accept_ranges or total_size < self.MIN_SEGMENT:
+            self._download_single_thread(job, filepath, total_size=total_size,
+                                         accept_ranges=accept_ranges)
             return
-
-        with open(filepath, "wb") as f:
-            f.truncate(total_size)
-
-        downloaded_size = 0
-        lock = threading.Lock()
-        chunk_size = total_size // num_threads
-
-        def download_part(start, end):
-            nonlocal downloaded_size
-            headers = {"Range": f"bytes={start}-{end}"}
-            response = requests.get(url, headers=headers, stream=True, timeout=20)
-            if response.status_code != 206:
-                # السيرفر تجاهل طلب الـ Range وبعت الملف كامل — نوقف ونحوّل للتحميل العادي
-                raise RuntimeError("no-range")
-            response.raise_for_status()
-
-            with open(filepath, "r+b") as f:
-                f.seek(start)
-                for data in response.iter_content(chunk_size=16384):
-                    if job["pause_event"].is_set():
-                        raise _Paused()
-                    if data:
-                        f.write(data)
-                        with lock:
-                            downloaded_size += len(data)
-                            percent = (downloaded_size / total_size) * 100
-                            self._set_job_progress(
-                                job,
-                                f"تحميل متعدد ({num_threads} أجزاء): {percent:.1f}% "
-                                f"({downloaded_size // 1024} KB / {total_size // 1024} KB)",
-                                percent,
-                            )
 
         try:
-            with ThreadPoolExecutor(max_workers=num_threads) as executor:
-                futures = []
-                for i in range(num_threads):
-                    start = i * chunk_size
-                    end = total_size - 1 if i == num_threads - 1 else (start + chunk_size - 1)
-                    futures.append(executor.submit(download_part, start, end))
-
-                for future in futures:
-                    future.result()
+            self._download_dynamic(job, filepath, total_size, num_threads)
         except RuntimeError as e:
             if str(e) == "no-range":
-                self._set_job_progress(job, "السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...", 0)
-                self._download_single_thread(job, filepath)
+                self._set_job_progress(
+                    job, "السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...", 0)
+                self._download_single_thread(job, filepath, total_size=total_size,
+                                             accept_ranges=False)
                 return
             raise
 
-    def _download_single_thread(self, job, filepath, start_from=0, total_size=0):
-        """تحميل بخيط واحد — مع استئناف من start_from لو السيرفر بيدعم Range."""
+    def _download_dynamic(self, job, filepath, total_size, num_threads):
+        """تقسيم ديناميكي (سرقة شغل): كل اتصال بينزّل قطعة، ولما يخلصها
+        يدور على أكبر جزء باقي عند غيره ويقسمه نصين ويشتغل على النص التاني.
+        الحالة بتتحفظ في ملف جانبي فالإيقاف/القفل ما يضيّعش اللي نزل."""
+        url = job["url"]
+        part_path = filepath + ".part"
+        state_path = part_path + ".json"
+        lock = threading.Lock()
+        abort = threading.Event()
+        job["_steals"] = 0
+
+        # --- استرجاع الحالة أو بداية جديدة ---
+        segments = None
+        if os.path.exists(part_path) and os.path.exists(state_path):
+            try:
+                with open(state_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                if (saved.get("url") == url
+                        and int(saved.get("total") or 0) == total_size
+                        and os.path.getsize(part_path) == total_size):
+                    segments = [{"start": int(s[0]), "pos": int(s[1]),
+                                 "end": int(s[2]), "owner": None}
+                                for s in saved["segments"]]
+                    # تحقق سريع: القطع بتغطي الملف كله من غير فجوات/تداخل
+                    segments.sort(key=lambda s: s["start"])
+                    expect = 0
+                    for seg in segments:
+                        if seg["start"] != expect or not (seg["start"] <= seg["pos"] <= seg["end"] + 1):
+                            raise ValueError("حالة تالفة")
+                        expect = seg["end"] + 1
+                    if expect != total_size:
+                        raise ValueError("حالة تالفة")
+            except Exception:
+                segments = None
+        if segments is None:
+            # جزء قديم نازل بالترتيب (أصغر من الحجم الكلي ومن غير حالة):
+            # نعتبر اللي نزل سليم ونكمّل من بعده بدل ما نرميه
+            sequential = 0
+            if os.path.exists(part_path):
+                size = os.path.getsize(part_path)
+                if 0 < size < total_size:
+                    sequential = size
+            with open(part_path, "r+b" if sequential else "wb") as f:
+                f.truncate(total_size)
+            if sequential:
+                segments = [{"start": 0, "pos": sequential, "end": sequential - 1,
+                             "owner": None},
+                            {"start": sequential, "pos": sequential,
+                             "end": total_size - 1, "owner": None}]
+            else:
+                # تقسيمة أولية متساوية، من غير ما القطعة تصغر عن الحد الأدنى
+                count = max(1, min(num_threads, total_size // self.MIN_SEGMENT))
+                chunk = total_size // count
+                segments = []
+                for i in range(count):
+                    start = i * chunk
+                    end = total_size - 1 if i == count - 1 else start + chunk - 1
+                    segments.append({"start": start, "pos": start, "end": end,
+                                     "owner": None})
+
+        downloaded = sum(seg["pos"] - seg["start"] for seg in segments)
+        last_save = [0.0]
+        last_progress = [0.0]
+
+        def save_state(force=False):
+            now = time.monotonic()
+            if not force and now - last_save[0] < 1.0:
+                return
+            last_save[0] = now
+            try:
+                tmp = state_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"url": url, "total": total_size,
+                               "segments": [[s["start"], s["pos"], s["end"]]
+                                            for s in segments]}, f)
+                os.replace(tmp, state_path)
+            except Exception:
+                pass
+
+        def report_progress():
+            now = time.monotonic()
+            if now - last_progress[0] < 0.25 and downloaded < total_size:
+                return
+            last_progress[0] = now
+            percent = (downloaded / total_size) * 100 if total_size else 0
+            self._set_job_progress(
+                job,
+                f"تحميل متعدد ({num_threads} أجزاء): {percent:.1f}% "
+                f"({downloaded // 1024} KB / {total_size // 1024} KB)",
+                percent)
+
+        def claim_segment(worker_id):
+            """ياخد قطعة للشغل: قطعة فاضية الأول، وإلا يقسم أكبر جزء باقي
+            عند اتصال تاني نصين وياخد النص التاني (سرقة شغل زي IDM)."""
+            with lock:
+                for seg in segments:
+                    if seg["owner"] is None and seg["pos"] <= seg["end"]:
+                        seg["owner"] = worker_id
+                        return seg
+                victim = None
+                victim_remaining = 0
+                for seg in segments:
+                    if seg["owner"] is None or seg["owner"] == worker_id:
+                        continue
+                    remaining = seg["end"] - seg["pos"] + 1
+                    if remaining > victim_remaining:
+                        victim = seg
+                        victim_remaining = remaining
+                if victim is not None and victim_remaining >= 2 * self.MIN_SEGMENT:
+                    new_start = victim["pos"] + victim_remaining // 2
+                    stolen = {"start": new_start, "pos": new_start,
+                              "end": victim["end"], "owner": worker_id}
+                    victim["end"] = new_start - 1
+                    segments.append(stolen)
+                    job["_steals"] = job.get("_steals", 0) + 1
+                    save_state(force=True)
+                    return stolen
+                return None
+
+        def download_segment(seg, handle):
+            """ينزّل قطعة واحدة من موضعها الحالي لنهايتها (النهاية ممكن
+            تصغر أثناء الشغل لو اتصال تاني سرق النص التاني)."""
+            nonlocal downloaded
+            attempts = 0
+            while True:
+                with lock:
+                    start, end = seg["pos"], seg["end"]
+                if start > end:
+                    return
+                try:
+                    response = requests.get(
+                        url, headers={"Range": f"bytes={start}-{end}"},
+                        stream=True, timeout=20)
+                    try:
+                        if response.status_code == 200:
+                            abort.set()
+                            raise RuntimeError("no-range")
+                        response.raise_for_status()
+                        if response.status_code != 206:
+                            raise RuntimeError(f"رد غير متوقع من السيرفر: {response.status_code}")
+                        for data in response.iter_content(chunk_size=65536):
+                            if job["pause_event"].is_set():
+                                raise _Paused()
+                            if abort.is_set():
+                                raise RuntimeError("no-range")
+                            if not data:
+                                continue
+                            with lock:
+                                allowed = seg["end"] - seg["pos"] + 1
+                                if allowed <= 0:
+                                    return
+                                if len(data) > allowed:
+                                    data = data[:allowed]
+                                pos = seg["pos"]
+                            self._rate_limiter.acquire(len(data), job["pause_event"])
+                            handle.seek(pos)
+                            handle.write(data)
+                            handle.flush()
+                            with lock:
+                                seg["pos"] = pos + len(data)
+                                downloaded += len(data)
+                                save_state()
+                            report_progress()
+                        with lock:
+                            if seg["pos"] <= seg["end"]:
+                                # الاتصال قفل قبل ما القطعة تخلص — نعيد من موضعنا
+                                raise requests.ConnectionError("الاتصال قفل بدري")
+                        return
+                    finally:
+                        response.close()
+                except (_Paused, RuntimeError):
+                    raise
+                except Exception:
+                    attempts += 1
+                    if attempts >= 3 or job["pause_event"].is_set():
+                        raise
+                    time.sleep(1)
+
+        def worker(worker_id):
+            with open(part_path, "r+b") as handle:
+                while True:
+                    if job["pause_event"].is_set():
+                        raise _Paused()
+                    if abort.is_set():
+                        raise RuntimeError("no-range")
+                    seg = claim_segment(worker_id)
+                    if seg is None:
+                        return
+                    try:
+                        download_segment(seg, handle)
+                    finally:
+                        with lock:
+                            seg["owner"] = None
+                            save_state()
+
+        save_state(force=True)
+        report_progress()
+        try:
+            with ThreadPoolExecutor(max_workers=num_threads) as executor:
+                futures = [executor.submit(worker, i) for i in range(num_threads)]
+                for future in futures:
+                    future.result()
+        except BaseException:
+            with lock:
+                save_state(force=True)
+            raise
+
+        with lock:
+            complete = all(seg["pos"] > seg["end"] for seg in segments)
+            save_state(force=True)
+        if not complete or downloaded < total_size:
+            raise RuntimeError("التحميل ما اكتملش — جرّب إعادة المحاولة")
+        # اكتمل فعلاً: دلوقتي بس ياخد الاسم النهائي
+        os.replace(part_path, filepath)
+        try:
+            os.remove(state_path)
+        except Exception:
+            pass
+        job["progress"] = 100.0
+        report_progress()
+
+    def _download_single_thread(self, job, filepath, start_from=0, total_size=0,
+                                use_part=True, accept_ranges=True):
+        """تحميل بخيط واحد. عادة بيروح لملف .part ويتنقل للاسم النهائي عند
+        الاكتمال، وبيستأنف من حجم الـ .part لو السيرفر بيدعم Range.
+        use_part=False للملف النهائي الناقص من نسخة قديمة (تكميل في مكانه)."""
+        part_path = filepath + ".part" if use_part else filepath
+        if use_part and start_from == 0 and accept_ranges \
+                and os.path.exists(part_path):
+            size = os.path.getsize(part_path)
+            # جزء أصغر من الحجم الكلي = تحميل متسلسل وقف في النص — نكمّل منه.
+            # جزء بحجم الملف كله من غير حالة = فراغات محتملة، ما نثقش فيه.
+            if 0 < size and (total_size == 0 or size < total_size):
+                start_from = size
+            elif total_size and size >= total_size:
+                start_from = 0
+
         headers = {}
         if start_from > 0:
             headers["Range"] = f"bytes={start_from}-"
         response = requests.get(job["url"], headers=headers, stream=True, timeout=15)
-        if start_from > 0 and response.status_code != 206:
-            # السيرفر تجاهل الـ Range وبعت الملف كامل — نبدأ من الأول
-            return self._download_single_thread(job, filepath, start_from=0, total_size=0)
-        response.raise_for_status()
-        total = total_size or int(response.headers.get("content-length", 0))
-        downloaded_size = start_from
+        try:
+            if start_from > 0 and response.status_code != 206:
+                # السيرفر تجاهل الـ Range وبعت الملف كامل — نبدأ من الأول
+                response.close()
+                return self._download_single_thread(
+                    job, filepath, start_from=0, total_size=total_size,
+                    use_part=use_part, accept_ranges=False)
+            response.raise_for_status()
+            remaining = int(response.headers.get("content-length", 0) or 0)
+            total = total_size or (start_from + remaining if remaining else 0)
+            downloaded_size = start_from
+            last_progress = 0.0
 
-        mode = "ab" if start_from > 0 else "wb"
-        with open(filepath, mode) as file:
-            for chunk in response.iter_content(chunk_size=8192):
-                if job["pause_event"].is_set():
-                    raise _Paused()
-                if chunk:
-                    file.write(chunk)
-                    downloaded_size += len(chunk)
-                    if total > 0:
-                        percent = (downloaded_size / total) * 100
-                        self._set_job_progress(job, f"جاري التحميل: {percent:.1f}%", percent)
+            mode = "ab" if start_from > 0 else "wb"
+            with open(part_path, mode) as file:
+                for chunk in response.iter_content(chunk_size=65536):
+                    if job["pause_event"].is_set():
+                        raise _Paused()
+                    if chunk:
+                        self._rate_limiter.acquire(len(chunk), job["pause_event"])
+                        file.write(chunk)
+                        downloaded_size += len(chunk)
+                        now = time.monotonic()
+                        if total > 0 and (now - last_progress >= 0.25
+                                          or downloaded_size >= total):
+                            last_progress = now
+                            percent = (downloaded_size / total) * 100
+                            self._set_job_progress(
+                                job, f"جاري التحميل: {percent:.1f}%", percent)
+        finally:
+            try:
+                response.close()
+            except Exception:
+                pass
+        if use_part:
+            # اكتمل: ياخد الاسم النهائي، وملف الحالة لو موجود يتمسح
+            os.replace(part_path, filepath)
+            try:
+                os.remove(part_path + ".json")
+            except Exception:
+                pass
+        job["progress"] = 100.0
 
 
 def _already_running():

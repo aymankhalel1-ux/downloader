@@ -6,7 +6,16 @@
 (function () {
   const API = "http://127.0.0.1:8765";
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
-                     ".zip", ".rar", ".7z", ".exe", ".msi", ".apk", ".pdf", ".iso"];
+                     ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
+                     ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2",
+                     ".xz", ".zst", ".exe", ".msi", ".cab", ".appx",
+                     ".appxbundle", ".msix", ".msixbundle", ".dmg", ".pkg", ".deb",
+                     ".rpm", ".apk", ".crx", ".xpi", ".bin", ".img",
+                     ".iso", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+                     ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf",
+                     ".csv", ".epub", ".mobi", ".jpg", ".jpeg", ".png",
+                     ".gif", ".webp", ".flac", ".wav", ".ogg", ".m4a",
+                     ".aac", ".wma", ".torrent"];
 
   function isFileLink(href) {
     if (!href) return false;

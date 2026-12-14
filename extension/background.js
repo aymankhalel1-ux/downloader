@@ -9,13 +9,29 @@
 (function () {
   const API = "http://127.0.0.1:8765";
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
-                     ".zip", ".rar", ".7z", ".exe", ".msi", ".apk", ".pdf", ".iso",
-                     ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
-                     ".jpg", ".jpeg", ".png", ".gif", ".webp",
-                     ".flac", ".wav", ".ogg", ".torrent"];
-  const BINARY_MIMES = ["video/", "audio/", "application/zip",
-                        "application/x-rar-compressed", "application/x-7z-compressed",
-                        "application/x-msdownload", "application/octet-stream"];
+                     ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
+                     ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2",
+                     ".xz", ".zst", ".exe", ".msi", ".cab", ".appx",
+                     ".appxbundle", ".msix", ".msixbundle", ".dmg", ".pkg", ".deb",
+                     ".rpm", ".apk", ".crx", ".xpi", ".bin", ".img",
+                     ".iso", ".pdf", ".doc", ".docx", ".xls", ".xlsx",
+                     ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf",
+                     ".csv", ".epub", ".mobi", ".jpg", ".jpeg", ".png",
+                     ".gif", ".webp", ".flac", ".wav", ".ogg", ".m4a",
+                     ".aac", ".wma", ".torrent"];
+  const BINARY_MIMES = ["video/", "audio/", "image/", "application/zip",
+                        "application/x-rar-compressed", "application/vnd.rar",
+                        "application/x-7z-compressed", "application/gzip",
+                        "application/x-tar", "application/x-bzip2",
+                        "application/x-xz", "application/zstd", "application/pdf",
+                        "application/epub+zip", "application/x-msdownload",
+                        "application/x-msi", "application/vnd.ms-appx",
+                        "application/appx", "application/msix",
+                        "application/vnd.android.package-archive",
+                        "application/x-apple-diskimage",
+                        "application/x-debian-package", "application/x-rpm",
+                        "application/x-iso9660-image", "application/x-bittorrent",
+                        "application/octet-stream"];
 
   function isFileUrl(url) {
     if (!url) return false;
