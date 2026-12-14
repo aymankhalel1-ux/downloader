@@ -194,7 +194,46 @@ class DownloadManagerApp:
             else:
                 self._active_jobs.add(job["id"])
 
+    def _build_file_menu(self):
+        """قائمة "الملف" في أعلى النافذة:
+        تصغير (يفضل شغال في الخلفية) / حد السرعة / خروج نهائي.
+        حد السرعة من القائمة هو نفسه اختيار صف الإعدادات وبيتزامن معاه."""
+        menubar = tk.Menu(self.root)
+        file_menu = tk.Menu(menubar, tearoff=0)
+        file_menu.add_command(
+            label="تصغير (يفضل شغال في الخلفية)",
+            command=self._minimize_to_background)
+        speed_menu = tk.Menu(file_menu, tearoff=0)
+        self._speed_menu_var = tk.DoubleVar(value=self._speed_limit_mbps)
+        for label, value in (("بلا حد", 0.0), ("1 ميجا/ث", 1.0),
+                             ("2 ميجا/ث", 2.0), ("5 ميجا/ث", 5.0),
+                             ("10 ميجا/ث", 10.0)):
+            speed_menu.add_radiobutton(
+                label=label, value=value, variable=self._speed_menu_var,
+                command=lambda v=value: self._set_speed_limit(v))
+        file_menu.add_cascade(label="حد السرعة", menu=speed_menu)
+        file_menu.add_separator()
+        file_menu.add_command(label="خروج نهائي", command=self._exit_app)
+        menubar.add_cascade(label="الملف", menu=file_menu)
+        self.root.config(menu=menubar)
+        self._file_menu = file_menu
+        self._speed_menu = speed_menu
+
+    def _minimize_to_background(self):
+        """تصغير النافذة والبرنامج يفضل شغال في الخلفية جنب الساعة —
+        الاعتراض من المتصفح والتحميلات الشغالة ما يقفوش."""
+        self._save_window_state()
+        if getattr(self, "_tray_icon", None) is not None:
+            self.root.withdraw()
+            self.update_status("البرنامج شغال في الخلفية جنب الساعة — "
+                               "دوس على الأيقونة عشان تفتحه")
+        else:
+            # مفيش أيقونة ساعة — تصغير عادي لشريط المهام والبرنامج شغال
+            self.root.iconify()
+
     def _build_ui(self):
+        # قائمة "الملف" فوق النافذة — تصغير في الخلفية، حد السرعة، خروج نهائي
+        self._build_file_menu()
         # إطار الرابط
         url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (فيديو أو ملف مباشر)", padding=10)
         url_frame.pack(fill="x", padx=15, pady=10)
@@ -956,18 +995,32 @@ class DownloadManagerApp:
             f"تحميلات في نفس الوقت: {self._concurrent_value} "
             "(بيتطبق على المهام الجديدة)", 0)
 
-    def _on_speed_changed(self, event=None):
-        text = self.speed_combo.get()
+    def _set_speed_limit(self, value):
+        """تثبيت حد السرعة من أي مكان (قائمة الملف أو صف الإعدادات)
+        ومزامنة الاتنين مع بعض وحفظ الاختيار."""
         try:
-            self._speed_limit_mbps = 0.0 if text == "بدون حد" else float(text)
+            self._speed_limit_mbps = float(value)
         except (TypeError, ValueError):
             self._speed_limit_mbps = 0.0
         self._rate_limiter.set_rate(self._speed_limit_mbps * 1024 * 1024)
+        if hasattr(self, "speed_combo"):
+            self.speed_combo.set("بدون حد" if self._speed_limit_mbps == 0
+                                 else f"{self._speed_limit_mbps:g}")
+        if hasattr(self, "_speed_menu_var"):
+            self._speed_menu_var.set(self._speed_limit_mbps)
         self._save_window_state()
         if self._speed_limit_mbps > 0:
             self.update_status(f"حد السرعة: {self._speed_limit_mbps:g} ميجا/ثانية", 0)
         else:
             self.update_status("حد السرعة: بدون حد", 0)
+
+    def _on_speed_changed(self, event=None):
+        text = self.speed_combo.get()
+        try:
+            value = 0.0 if text == "بدون حد" else float(text)
+        except (TypeError, ValueError):
+            value = 0.0
+        self._set_speed_limit(value)
 
     def _on_categorize_changed(self):
         self._categorize = bool(self.categorize_var.get())
@@ -1016,6 +1069,8 @@ class DownloadManagerApp:
             self._speed_limit_mbps = float(saved["speed_limit_mbps"])
             self.speed_combo.set("بدون حد" if self._speed_limit_mbps == 0
                                  else f"{self._speed_limit_mbps:g}")
+            if hasattr(self, "_speed_menu_var"):
+                self._speed_menu_var.set(self._speed_limit_mbps)
             self._rate_limiter.set_rate(self._speed_limit_mbps * 1024 * 1024)
         if isinstance(saved.get("categorize"), bool):
             self._categorize = saved["categorize"]
