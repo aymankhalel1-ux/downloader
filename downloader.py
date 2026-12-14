@@ -1448,8 +1448,58 @@ class DownloadManagerApp:
         threading.Thread(target=self._download_with_quality_dialog, args=(url,),
                          daemon=True).start()
 
+    @staticmethod
+    def _single_video_url(url):
+        """رابط يوتيوب لفيديو واحد بس: نشيل منه قايمة التشغيل (list/index)
+        عشان أداة التحميل ما تنزّلش فيديوهات القايمة أو القناة كلها
+        ورا بعض — البرنامج بينزّل الفيديو اللي اخترته بس، زي ما اتفقنا
+        إن تحميل القوائم الكاملة مش مطلوب دلوقتي."""
+        try:
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.netloc or "").lower()
+            if "youtube.com" not in host and "youtu.be" not in host:
+                return url
+            query = urllib.parse.parse_qs(parsed.query)
+            if query.get("v"):
+                return ("https://www.youtube.com/watch?v="
+                        + urllib.parse.quote(query["v"][0]))
+            # youtu.be/<id> و /shorts/<id> و /live/<id> فيديو واحد أصلاً —
+            # نشيل أي باراميترات زيادة ونسيب الرابط نضيف
+            if "youtu.be" in host or parsed.path.startswith(
+                    ("/shorts/", "/live/", "/embed/")):
+                return urllib.parse.urlunparse(
+                    (parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+            return url
+        except Exception:
+            return url
+
+    @staticmethod
+    def _is_playlist_or_channel_url(url):
+        """رابط قايمة تشغيل أو قناة يوتيوب من غير فيديو محدد — ده مش
+        فيديو واحد، وتحميله معناه تنزيل فيديوهات كتير ورا بعض."""
+        try:
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.netloc or "").lower()
+            if "youtube.com" not in host:
+                return False
+            if urllib.parse.parse_qs(parsed.query).get("v"):
+                return False
+            path = parsed.path.lower()
+            return (path.startswith(("/playlist", "/@", "/channel/", "/c/",
+                                     "/user/", "/results"))
+                    or path.rstrip("/").endswith(("/videos", "/streams",
+                                                  "/shorts", "/playlists")))
+        except Exception:
+            return False
+
     def _download_media(self, job):
         url = job["url"]
+        if self._is_playlist_or_channel_url(url):
+            raise RuntimeError(
+                "الرابط ده رابط قايمة تشغيل أو قناة، مش فيديو واحد.\n"
+                "افتح الفيديو نفسه في المتصفح وخد رابطه، أو دوس زرار "
+                "التحميل فوق الفيديو وهو شغال.")
+        url = self._single_video_url(url)
         selected_label = job["quality"]
         format_code = job["format_code"]
         ffmpeg_path = _find_ffmpeg()
@@ -1506,6 +1556,9 @@ class DownloadManagerApp:
                     "progress_hooks": [progress_hook],
                     "postprocessor_hooks": [pp_hook],
                     "merge_output_format": "mp4",
+                    # فيديو واحد بس — من غير ده، رابط فيه قايمة تشغيل
+                    # بينزّل فيديوهات القايمة/القناة كلها ورا بعض
+                    "noplaylist": True,
                     "concurrent_fragment_downloads": self._parts_count(),
                     "ffmpeg_location": ffmpeg_path,
                     # الدمج بنسخ المسارات زي ما هي (من غير تحويل الصوت) — أسرع بكتير،
@@ -1536,6 +1589,7 @@ class DownloadManagerApp:
                     "format": ready_format,
                     "outtmpl": os.path.join(out_dir, "%(title)s.%(ext)s"),
                     "progress_hooks": [progress_hook],
+                    "noplaylist": True,  # فيديو واحد بس، مش القايمة كلها
                     "quiet": True,
                 }
                 if ratelimit:
