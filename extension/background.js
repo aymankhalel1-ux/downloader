@@ -88,8 +88,12 @@
     }
   }
 
-  // كل تحميل بنتعامل معاه مرة واحدة بس، حتى لو وصلنا من أكتر من حدث
+  // كل تحميل بيتبعت للبرنامج مرة واحدة بس، حتى لو وصلنا من أكتر من حدث.
+  // لكن إلغاء تحميل المتصفح ممكن ما يمشيش من أول مرة لو نافذة "حفظ باسم"
+  // في Brave مفتوحة وقتها — فبنعيد محاولة الإلغاء مع أي تغيير بعد كده
+  // من غير ما نبعت الرابط للبرنامج تاني.
   const handled = new Set();
+  const forwarded = new Set();
 
   async function handleItem(item) {
     if (!item || handled.has(item.id)) return;
@@ -101,15 +105,27 @@
     let paused = false;
     try { await chrome.downloads.pause(item.id); paused = true; } catch (e) {}
     const url = item.finalUrl || item.url;
-    if (!(await appRunning()) || !(await forwardToApp(url))) {
-      // البرنامج مقفول أو ما استقبلش — نرجّع تحميل المتصفح يكمّل عادي
-      if (paused) {
-        try { await chrome.downloads.resume(item.id); } catch (e) {}
+    if (!forwarded.has(item.id)) {
+      if (!(await appRunning()) || !(await forwardToApp(url))) {
+        // البرنامج مقفول أو ما استقبلش — نرجّع تحميل المتصفح يكمّل عادي
+        if (paused) {
+          try { await chrome.downloads.resume(item.id); } catch (e) {}
+        }
+        handled.delete(item.id); // ممكن نحاول تاني لو الاسم/النوع اتحدد بعدين
+        return;
       }
-      handled.delete(item.id); // ممكن نحاول تاني لو الاسم/النوع اتحدد بعدين
-      return;
+      forwarded.add(item.id);
     }
     try { await chrome.downloads.cancel(item.id); } catch (e) {}
+    // اتأكد إن الإلغاء مشي فعلاً — لو التحميل لسه شغال (نافذة الحفظ كانت
+    // مفتوحة مثلاً) سيب الباب مفتوح لإعادة المحاولة مع أول تغيير جاي
+    try {
+      const items = await chrome.downloads.search({ id: item.id });
+      if (items && items[0] && items[0].state === "in_progress") {
+        handled.delete(item.id);
+        return;
+      }
+    } catch (e) {}
     try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
   }
 
@@ -119,7 +135,7 @@
   // أول ما يتحددوا نعيد الفحص ونعترض لو طلع ملف.
   if (chrome.downloads.onChanged) {
     chrome.downloads.onChanged.addListener(async (delta) => {
-      if (!delta.filename && !delta.mime) return;
+      if (!delta.filename && !delta.mime && !delta.state && !delta.paused) return;
       try {
         const items = await chrome.downloads.search({ id: delta.id });
         if (items && items[0]) handleItem(items[0]);

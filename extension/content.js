@@ -17,10 +17,33 @@
                      ".gif", ".webp", ".flac", ".wav", ".ogg", ".m4a",
                      ".aac", ".wma", ".torrent"];
 
+  // رابط مثبّت متجر مايكروسوفت مفيهوش امتداد ملف، بس هو ملف exe صغير
+  const STORE_INSTALLER_RE = /^https?:\/\/get\.microsoft\.com\/installer\/download\//i;
+
   function isFileLink(href) {
     if (!href) return false;
+    if (STORE_INSTALLER_RE.test(href)) return true;
     const clean = href.split("?")[0].split("#")[0].toLowerCase();
     return FILE_EXTS.some((ext) => clean.endsWith(ext));
+  }
+
+  // في صفحة تطبيق في متجر مايكروسوفت، رابط المثبّت بيتبني من رقم التطبيق
+  // اللي في رابط الصفحة نفسه: /detail/<رقم التطبيق>
+  function storeInstallerUrl() {
+    if (!/(^|\.)apps\.microsoft\.com$/i.test(location.hostname)) return null;
+    const match = location.pathname.match(/\/detail\/([A-Za-z0-9]+)/i);
+    if (!match) return null;
+    return "https://get.microsoft.com/installer/download/" + match[1];
+  }
+
+  async function appRunning() {
+    try {
+      const res = await fetch(API + "/ping", { signal: AbortSignal.timeout(1500) });
+      const data = await res.json();
+      return !!data.ok;
+    } catch (e) {
+      return false;
+    }
   }
 
   function showToast(text, ok) {
@@ -134,7 +157,9 @@
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      sendToApp(a.href, "ملف");
+      // مثبّت المتجر زي اعتراض المتصفح: يفتح البرنامج وتدوس بدء التحميل بنفسك
+      if (STORE_INSTALLER_RE.test(a.href)) openInApp(a.href);
+      else sendToApp(a.href, "ملف");
     });
     a.after(btn);
   }
@@ -168,6 +193,23 @@
     if (el._miniIdmWatched) return;
     if (!el.getClientRects().length) return; // مخفي — سيبه
     el._miniIdmWatched = true;
+    const installerUrl = storeInstallerUrl();
+    if (installerUrl) {
+      // زرار Download في متجر مايكروسوفت نفسه: نعترض الضغطة قبل ما
+      // Brave يفتح نافذة "حفظ باسم"، ونبعت رابط المثبّت للبرنامج.
+      // البرنامج مقفول؟ نسيب التحميل يمشي في المتصفح عادي.
+      el.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (await appRunning()) {
+          openInApp(installerUrl);
+        } else {
+          showToast("Mini IDM مقفول — التحميل هيكمل في المتصفح", false);
+          window.location.href = installerUrl;
+        }
+      }, true);
+    }
     const btn = document.createElement("button");
     btn.textContent = "⬇";
     btn.title = "تحميل بـ Mini IDM";
@@ -176,7 +218,8 @@
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openInApp(location.href);
+      // في متجر مايكروسوفت نبعت رابط المثبّت نفسه، مش رابط الصفحة
+      openInApp(installerUrl || location.href);
     });
     el.after(btn);
   }
@@ -188,10 +231,34 @@
       else if (isDownloadText(a.textContent) || isDownloadText(a.href)
                || isDownloadText(a.title)) watchDownloadLink(a);
     });
-    document.querySelectorAll("button").forEach((b) => {
-      if (isDownloadText(b.textContent)) watchDownloadButton(b);
-    });
+    document.querySelectorAll('button, fluent-button, [role="button"]')
+      .forEach((b) => {
+        if (isDownloadText(b.textContent)) watchDownloadButton(b);
+      });
   }
+
+  // اعتراض ضغطة Download في متجر مايكروسوفت على مستوى الصفحة كلها —
+  // زرار المتجر ممكن ما يكونش <button> عادي (مكوّن Fluent مثلاً)،
+  // فبنمسك الضغطة وهي نازلة قبل ما توصل للزرار نفسه أصلاً.
+  document.addEventListener("click", async (e) => {
+    const installerUrl = storeInstallerUrl();
+    if (!installerUrl) return;
+    const el = e.target && e.target.closest
+      ? e.target.closest('button, a, fluent-button, [role="button"]')
+      : null;
+    if (!el) return;
+    const text = (el.textContent || "").trim();
+    if (!/^(download|تنزيل|تحميل)$/i.test(text)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (await appRunning()) {
+      openInApp(installerUrl);
+    } else {
+      showToast("Mini IDM مقفول — التحميل هيكمل في المتصفح", false);
+      window.location.href = installerUrl;
+    }
+  }, true);
 
   scan();
   // الصفحات بتحمّل فيديوهاتها متأخر (يوتيوب وغيره)، فبنعيد الفحص مع أي تغيير
