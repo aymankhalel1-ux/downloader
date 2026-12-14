@@ -6,6 +6,11 @@
 // بالظبط (وفيديو: تختار الجودة الأول من القايمة). مفيش تحميل أوتوماتيك.
 // - البرنامج مقفول؟ المتصفح بيكمّل التحميل عادي من غير أي اعتراض.
 // - تحميل بدأته إضافة تانية (IDM مثلاً) مش بنعترضه.
+// - روابط مثبّت متجر مايكروسوفت (get.microsoft.com/installer/download/...)
+//   مفيهاش امتداد ملف في الرابط، واسم الملف ونوعه ممكن ما يبانوش غير بعد
+//   نافذة "حفظ باسم" في Brave — فبنعترضها بالرابط نفسه، وبنعيد الفحص
+//   لما اسم الملف أو نوعه يتحدد، وبنوقف تحميل المتصفح فوراً على ما نتأكد
+//   إن البرنامج شغال عشان الملفات الصغيرة ما تخلصش قبل الاعتراض.
 (function () {
   const API = "http://127.0.0.1:8765";
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
@@ -25,6 +30,9 @@
                         "application/x-tar", "application/x-bzip2",
                         "application/x-xz", "application/zstd", "application/pdf",
                         "application/epub+zip", "application/x-msdownload",
+                        "application/x-ms-dos-executable",
+                        "application/vnd.microsoft.portable-executable",
+                        "application/x-executable", "binary/octet-stream",
                         "application/x-msi", "application/vnd.ms-appx",
                         "application/appx", "application/msix",
                         "application/vnd.android.package-archive",
@@ -32,10 +40,18 @@
                         "application/x-debian-package", "application/x-rpm",
                         "application/x-iso9660-image", "application/x-bittorrent",
                         "application/octet-stream"];
+  // روابط تحميل ملفات معروفة من غير امتداد في الرابط نفسه — أهمها مثبّت
+  // متجر مايكروسوفت: get.microsoft.com/installer/download/<رقم التطبيق>
+  // والملف اللي بينزل اسمه "<التطبيق> Installer.exe" وحجمه صغير.
+  const FILE_URL_PATTERNS = [
+    /^https?:\/\/get\.microsoft\.com\/installer\/download\//i,
+    /^https?:\/\/apps\.microsoft\.com\/.*\/download(\?|$)/i,
+  ];
 
   function isFileUrl(url) {
     if (!url) return false;
     if (!url.startsWith("http://") && !url.startsWith("https://")) return false;
+    if (FILE_URL_PATTERNS.some((p) => p.test(url))) return true;
     const clean = url.split("?")[0].split("#")[0].toLowerCase();
     return FILE_EXTS.some((ext) => clean.endsWith(ext));
   }
@@ -72,12 +88,52 @@
     }
   }
 
-  chrome.downloads.onCreated.addListener(async (item) => {
+  // كل تحميل بنتعامل معاه مرة واحدة بس، حتى لو وصلنا من أكتر من حدث
+  const handled = new Set();
+
+  async function handleItem(item) {
+    if (!item || handled.has(item.id)) return;
     if (!isDownloadItem(item)) return;
-    if (!(await appRunning())) return; // البرنامج مقفول — المتصفح يكمّل عادي
+    handled.add(item.id);
+    // نوقف تحميل المتصفح فوراً على ما نتأكد إن البرنامج شغال — ملف
+    // مثبّت المتجر صغير (أقل من ميجا) وممكن يخلص قبل الاعتراض.
+    // لو الإيقاف فشل (مثلاً نافذة "حفظ باسم" مفتوحة) بنكمّل عادي.
+    let paused = false;
+    try { await chrome.downloads.pause(item.id); paused = true; } catch (e) {}
     const url = item.finalUrl || item.url;
-    if (!(await forwardToApp(url))) return; // البرنامج ما استقبلش — سيب تحميل المتصفح
+    if (!(await appRunning()) || !(await forwardToApp(url))) {
+      // البرنامج مقفول أو ما استقبلش — نرجّع تحميل المتصفح يكمّل عادي
+      if (paused) {
+        try { await chrome.downloads.resume(item.id); } catch (e) {}
+      }
+      handled.delete(item.id); // ممكن نحاول تاني لو الاسم/النوع اتحدد بعدين
+      return;
+    }
     try { await chrome.downloads.cancel(item.id); } catch (e) {}
     try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
-  });
+  }
+
+  chrome.downloads.onCreated.addListener((item) => { handleItem(item); });
+
+  // اسم الملف ونوعه ممكن ما يبانوش غير بعد نافذة "حفظ باسم" (Brave) —
+  // أول ما يتحددوا نعيد الفحص ونعترض لو طلع ملف.
+  if (chrome.downloads.onChanged) {
+    chrome.downloads.onChanged.addListener(async (delta) => {
+      if (!delta.filename && !delta.mime) return;
+      try {
+        const items = await chrome.downloads.search({ id: delta.id });
+        if (items && items[0]) handleItem(items[0]);
+      } catch (e) {}
+    });
+  }
+
+  // لحظة تحديد اسم الملف: هنا الاسم المؤقت والنوع بيكونوا معروفين حتى
+  // قبل ما نافذة الحفظ تخلص — نعترض من هنا كمان، ولازم ننده suggest
+  // مرة واحدة عشان المتصفح ما يعلّقش.
+  if (chrome.downloads.onDeterminingFilename) {
+    chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+      try { handleItem(item); } catch (e) {}
+      suggest();
+    });
+  }
 })();
