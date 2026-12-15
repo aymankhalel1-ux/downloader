@@ -1,0 +1,50 @@
+# اختبارات Mini IDM
+
+دي اختبارات آلية محلية للبرنامج والإضافة. الاختبارات **مش بتتصل بأي موقع حقيقي** (لا يوتيوب ولا غيره): بتستخدم سيرفرات محلية على `127.0.0.1` ومحاكاة (mocks) لخدمات المتصفح وأداة الفيديو، وبتحفظ حالة البرنامج في مجلد مؤقت بدل ملف حالتك الحقيقي.
+
+## المتطلبات
+
+- Python 3 مع `tkinter` و`requests`:
+  - ويندوز: ثبّت Python من python.org وفعّل «Add python.exe to PATH»، وبعدين `py -m pip install requests`
+  - لينكس (Debian/Ubuntu): `sudo apt install python3 python3-tk` وبعدين `python3 -m pip install requests`
+- Node.js لاختبار الإضافة بس.
+- على لينكس من غير شاشة (headless) شغّل اختبارات Python بـ `xvfb-run -a` زي الأمثلة تحت. على ويندوز شغّلها مباشرة من غير Xvfb.
+
+مش محتاج تثبّت `yt-dlp` عشان الاختبارات: أجزاء الفيديو فيها محاكاة، فالاختبارات بتشتغل من غير شبكة.
+
+## التشغيل
+
+من مجلد المشروع الرئيسي:
+
+```bash
+# إضافة المتصفح: توجيه الطلبات، الاعتراض، وصلاحيات manifest
+node tests/test_extension.js
+
+# حماية المستمع المحلي: الهيدر الخاص، POST فقط، ورفض مصادر الويب
+xvfb-run -a python3 tests/test_listener_auth.py
+
+# حفظ قائمة التحميلات واسترجاعها من غير بدء تلقائي
+xvfb-run -a python3 tests/test_queue_persistence.py
+
+# الجدولة، إطفاء الجهاز بعد الانتهاء، والروابط المتعددة
+xvfb-run -a python3 tests/test_scheduler_shutdown_batch.py
+
+# كوكيز المتصفح، التحقق من البروكسي، ومرور طلب حقيقي عبر بروكسي محلي
+xvfb-run -a python3 tests/test_cookies_proxy.py
+
+# التحميل المباشر متعدد الأجزاء والاستئناف من حالة الأجزاء
+xvfb-run -a python3 tests/test_segmentation.py
+```
+
+على ويندوز استبدل `xvfb-run -a python3` بـ `py`، مثال:
+
+```bat
+py tests\test_queue_persistence.py
+```
+
+كل مجموعة بتطبع `PASS`/`FAIL` لكل فحص، وفي الآخر ملخص زي `18/18 PASS`، وبترجع كود خروج غير صفري لو أي فحص فشل.
+
+## ملاحظات
+
+- اختبار المستمع بيستخدم المنفذ المحلي `8765`، فاقفل برنامج Mini IDM قبل تشغيله عشان المنفذ يبقى فاضي.
+- مجلد `tests/` للمطوّرين بس؛ مش بيتدخل في بناء الـ exe ولا في ملف التثبيت (Setup).
