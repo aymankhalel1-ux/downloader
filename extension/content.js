@@ -1,10 +1,12 @@
 // Mini IDM — content script: زرار تحميل فوق الفيديوهات وروابط الملفات
 // بيبعت الرابط لبرنامج Mini IDM اللي شغال على جهازك (http://127.0.0.1:8765)
+// عن طريق الـ background service worker بتاع الإضافة، مش من الصفحة نفسها:
+// البرنامج بيقبل الطلبات اللي جاية من الإضافة بس وبيرفض أي طلب جاي من
+// صفحة ويب، فالاتصال لازم يطلع من الإضافة مش من سياق الصفحة.
 // زرار الفيديو: بيبعت الرابط بس للبرنامج، والبرنامج بيفتح نافذته قدامك عشان
 // تختار الجودة وتدوس بدء التحميل — من غير تحميل أوتوماتيك.
 // زرار رابط الملف المباشر: بيتضاف للطابور على طول (الملف ملهوش جودة).
 (function () {
-  const API = "http://127.0.0.1:8765";
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
                      ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
                      ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2",
@@ -36,14 +38,29 @@
     return "https://get.microsoft.com/installer/download/" + match[1];
   }
 
+  // كل كلام مع البرنامج بيعدي على الـ background worker بتاع الإضافة،
+  // عشان الطلب يطلع من الإضافة نفسها مش من صفحة الويب (البرنامج بيرفض
+  // الطلبات اللي جاية من صفحات الويب حمايةً للمستخدم).
+  function callApp(type, url) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (value) => { if (!done) { done = true; resolve(value); } };
+      // مهلة أمان: لو الـ background ما ردش، ما نعلّقش الزرار
+      setTimeout(() => finish(null), 5000);
+      try {
+        chrome.runtime.sendMessage({ type, url }, (response) => {
+          if (chrome.runtime.lastError) { finish(null); return; }
+          finish(response || null);
+        });
+      } catch (e) {
+        finish(null);
+      }
+    });
+  }
+
   async function appRunning() {
-    try {
-      const res = await fetch(API + "/ping", { signal: AbortSignal.timeout(1500) });
-      const data = await res.json();
-      return !!data.ok;
-    } catch (e) {
-      return false;
-    }
+    const data = await callApp("mini-idm-ping");
+    return !!(data && data.ok);
   }
 
   function showToast(text, ok) {
@@ -63,29 +80,25 @@
   }
 
   async function sendToApp(url, label) {
-    try {
-      const res = await fetch(API + "/add?url=" + encodeURIComponent(url));
-      const data = await res.json();
-      if (data.ok) {
-        // البرنامج بيبعت رسالة مناسبة: إضافة مباشرة للملفات
-        showToast(data.message || ("⬇ تمت الإضافة إلى Mini IDM" + (label ? " — " + label : "") + " ✅"));
-      } else {
-        showToast(data.message || "تعذرت الإضافة", false);
-      }
-    } catch (e) {
+    const data = await callApp("mini-idm-add", url);
+    if (!data) {
       showToast("افتح برنامج Mini IDM الأول، وبعدين جرّب تاني", false);
+    } else if (data.ok) {
+      // البرنامج بيبعت رسالة مناسبة: إضافة مباشرة للملفات
+      showToast(data.message || ("⬇ تمت الإضافة إلى Mini IDM" + (label ? " — " + label : "") + " ✅"));
+    } else {
+      showToast(data.message || "تعذرت الإضافة", false);
     }
   }
 
   // زرار الفيديو: الرابط بس يروح للبرنامج، والبرنامج بيفتح نافذته قدامك
   // عشان تختار الجودة وتدوس بدء التحميل — من غير تحميل أوتوماتيك
   async function openInApp(url) {
-    try {
-      const res = await fetch(API + "/open?url=" + encodeURIComponent(url));
-      const data = await res.json();
-      showToast(data.message || "تم إرسال الرابط إلى البرنامج ✅", data.ok !== false);
-    } catch (e) {
+    const data = await callApp("mini-idm-open", url);
+    if (!data) {
       showToast("افتح برنامج Mini IDM الأول، وبعدين جرّب تاني", false);
+    } else {
+      showToast(data.message || "تم إرسال الرابط إلى البرنامج ✅", data.ok !== false);
     }
   }
 

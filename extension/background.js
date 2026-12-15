@@ -88,6 +88,32 @@
     }
   }
 
+  // أزرار الصفحة (content.js) ما بتكلمش البرنامج بنفسها: البرنامج بيقبل
+  // الطلبات اللي جاية من الإضافة بس وبيرفض طلبات صفحات الويب، فالزرار
+  // بيبعت رسالة هنا وإحنا اللي بنكلم البرنامج من سياق الإضافة.
+  async function callApp(path, url) {
+    try {
+      const res = await fetch(API + path + "?url=" + encodeURIComponent(url || ""),
+                              { signal: AbortSignal.timeout(4000) });
+      return await res.json();
+    } catch (e) {
+      return null; // البرنامج مقفول أو ما ردش
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || typeof message.type !== "string") return;
+    if (message.type === "mini-idm-ping") {
+      appRunning().then((ok) => sendResponse({ ok }));
+      return true; // الرد غير متزامن
+    }
+    if (message.type === "mini-idm-add" || message.type === "mini-idm-open") {
+      const path = message.type === "mini-idm-add" ? "/add" : "/open";
+      callApp(path, message.url).then((data) => sendResponse(data));
+      return true;
+    }
+  });
+
   // كل تحميل بيتبعت للبرنامج مرة واحدة بس، حتى لو وصلنا من أكتر من حدث.
   // لكن إلغاء تحميل المتصفح ممكن ما يمشيش من أول مرة لو نافذة "حفظ باسم"
   // في Brave مفتوحة وقتها — فبنعيد محاولة الإلغاء مع أي تغيير بعد كده
