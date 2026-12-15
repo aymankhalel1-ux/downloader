@@ -763,21 +763,55 @@ class DownloadManagerApp:
                 pass
 
             def _origin_allowed(self):
-                """حماية المستمع المحلي: صفحات الويب المفتوحة في المتصفح
-                ما ينفعش تبعت روابط للبرنامج من ورا المستخدم (طلب CSRF
-                من أي موقع). الطلبات المسموحة بس:
+                """طبقة حماية إضافية: أي Origin/Referer من موقع http/https
+                بيترفض (طلب CSRF من صفحة ويب). الطلبات المسموحة:
                 - من الإضافة نفسها (Origin أو Referer بيبدأ بـ
                   chrome-extension:// أو moz-extension://) — وده بيشمل
                   كروم وBrave وEdge لأنهم نفس النظام.
-                - من غير Origin وReferer خالص (نسخة تانية من البرنامج
-                  بتتأكد إن فيه نسخة شغالة، أدوات محلية).
-                أي Origin/Referer من موقع http/https بيترفض."""
+                - من غير Origin وReferer خالص (نسخة تانية من البرنامج).
+                دي طبقة تانية فوق الهيدر الخاص الإلزامي في _authorized."""
                 for header in ("Origin", "Referer"):
                     value = (self.headers.get(header) or "").strip().lower()
                     if value and not value.startswith(
                             ("chrome-extension://", "moz-extension://")):
                         return False
                 return True
+
+            def _authorized(self):
+                """التحقق الأساسي من المستمع المحلي: كل طلب لازم يبعت
+                الهيدر الخاص X-MiniIDM-Client: extension — صفحات الويب
+                ما تقدرش تبعت هيدر خاص زي ده من غير إذن CORS من
+                البرنامج نفسه (وإحنا ما بنديش الإذن ده)، وأي أداة
+                محلية ما تعرفش الهيدر بتترفض. فوق كده فحص الـ
+                Origin/Referer طبقة إضافية."""
+                client = (self.headers.get("X-MiniIDM-Client") or "").strip()
+                return client == "extension" and self._origin_allowed()
+
+            def _reject_unauthorized(self):
+                self._send_json(
+                    {"ok": False,
+                     "message": "طلب مرفوض — المستمع ده للإضافة بس"}, 403)
+
+            def _request_url(self, parsed):
+                """رابط التحميل من جسم POST (JSON أو فورم) أو من
+                الـ query string — الإضافة بتبعته في الجسم."""
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                if length > 0:
+                    raw = self.rfile.read(min(length, 65536))
+                    try:
+                        data = json.loads(raw.decode("utf-8"))
+                        if isinstance(data, dict) and data.get("url"):
+                            return str(data["url"]).strip()
+                    except Exception:
+                        pass
+                    q = urllib.parse.parse_qs(raw.decode("utf-8", "ignore"))
+                    if q.get("url"):
+                        return q["url"][0].strip()
+                q = urllib.parse.parse_qs(parsed.query)
+                return (q.get("url") or [""])[0].strip()
 
             def _send_json(self, data, code=200):
                 body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -798,27 +832,39 @@ class DownloadManagerApp:
                     pass  # الإضافة قفلت الاتصال قبل ما تقرأ الرد — مش مشكلة
 
             def do_GET(self):
-                if not self._origin_allowed():
+                # GET للـ ping بس (فحص إن البرنامج شغال) وبالهيدر الخاص.
+                # العمليات اللي بتغيّر حالة البرنامج (/add و/open و/show)
+                # POST بس — GET عليها بيترفض 405.
+                if not self._authorized():
+                    self._reject_unauthorized()
+                    return
+                parsed = urllib.parse.urlparse(self.path)
+                if parsed.path == "/ping":
+                    self._send_json({"ok": True, "app": "Mini IDM"})
+                    return
+                if parsed.path in ("/add", "/open", "/show"):
                     self._send_json(
                         {"ok": False,
-                         "message": "طلب مرفوض — المستمع ده للإضافة بس"}, 403)
+                         "message": "العملية دي POST بس"}, 405)
+                    return
+                self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
+
+            def do_POST(self):
+                if not self._authorized():
+                    self._reject_unauthorized()
                     return
                 parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/ping":
                     self._send_json({"ok": True, "app": "Mini IDM"})
                     return
                 if parsed.path == "/add":
-                    q = urllib.parse.parse_qs(parsed.query)
-                    url = (q.get("url") or [""])[0].strip()
-                    ok, msg = app._extension_add_url(url)
+                    ok, msg = app._extension_add_url(self._request_url(parsed))
                     self._send_json({"ok": ok, "message": msg})
                     return
                 if parsed.path == "/open":
                     # زرار الفيديو في المتصفح: الرابط بس يروح للبرنامج،
                     # ونافذته تتجاب لقدام عشان المستخدم يختار الجودة ويدوس بدء التحميل
-                    q = urllib.parse.parse_qs(parsed.query)
-                    url = (q.get("url") or [""])[0].strip()
-                    ok, msg = app._extension_open_url(url)
+                    ok, msg = app._extension_open_url(self._request_url(parsed))
                     self._send_json({"ok": ok, "message": msg})
                     return
                 if parsed.path == "/show":
@@ -2660,13 +2706,18 @@ def _already_running():
     نظهر نافذتها ونرجع True عشان النسخة دي تقفل على طول."""
     try:
         import urllib.request
-        with urllib.request.urlopen("http://127.0.0.1:8765/ping",
-                                    timeout=1) as resp:
+        # نفس الهيدر الخاص بتاع الإضافة — المستمع ما بيقبلش طلبات من غيره
+        headers = {"X-MiniIDM-Client": "extension"}
+        req = urllib.request.Request("http://127.0.0.1:8765/ping",
+                                     headers=headers)
+        with urllib.request.urlopen(req, timeout=1) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if data.get("ok") and data.get("app") == "Mini IDM":
             try:
-                urllib.request.urlopen("http://127.0.0.1:8765/show",
-                                       timeout=1).read()
+                req = urllib.request.Request(
+                    "http://127.0.0.1:8765/show", data=b"",
+                    headers=headers, method="POST")
+                urllib.request.urlopen(req, timeout=1).read()
             except Exception:
                 pass
             return True

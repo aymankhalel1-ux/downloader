@@ -13,6 +13,9 @@
 //   إن البرنامج شغال عشان الملفات الصغيرة ما تخلصش قبل الاعتراض.
 (function () {
   const API = "http://127.0.0.1:8765";
+  // الهيدر الخاص اللي البرنامج بيطلبه في كل طلب (من الإصدار 1.6):
+  // صفحات الويب ما تقدرش تبعته، فمفيش موقع يقدر يكلم البرنامج.
+  const CLIENT_HEADERS = { "X-MiniIDM-Client": "extension" };
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
                      ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
                      ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2",
@@ -68,7 +71,8 @@
 
   async function appRunning() {
     try {
-      const res = await fetch(API + "/ping", { signal: AbortSignal.timeout(2000) });
+      const res = await fetch(API + "/ping",
+        { headers: CLIENT_HEADERS, signal: AbortSignal.timeout(2000) });
       const data = await res.json();
       return !!data.ok;
     } catch (e) {
@@ -80,7 +84,11 @@
     // دايماً /open: البرنامج يتفتح قدامك والرابط يتحط في الخانة، وتدوس
     // "بدء التحميل" بنفسك — زي اليوتيوب بالظبط (ملف مباشر أو فيديو).
     try {
-      const res = await fetch(API + "/open?url=" + encodeURIComponent(url));
+      const res = await fetch(API + "/open", {
+        method: "POST",
+        headers: { ...CLIENT_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
       const data = await res.json();
       return !!data.ok;
     } catch (e) {
@@ -93,8 +101,12 @@
   // بيبعت رسالة هنا وإحنا اللي بنكلم البرنامج من سياق الإضافة.
   async function callApp(path, url) {
     try {
-      const res = await fetch(API + path + "?url=" + encodeURIComponent(url || ""),
-                              { signal: AbortSignal.timeout(4000) });
+      const res = await fetch(API + path, {
+        method: "POST",
+        headers: { ...CLIENT_HEADERS, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: url || "" }),
+        signal: AbortSignal.timeout(4000),
+      });
       return await res.json();
     } catch (e) {
       return null; // البرنامج مقفول أو ما ردش
