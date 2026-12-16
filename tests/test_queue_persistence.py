@@ -13,8 +13,9 @@ from support import Checker, load_downloader, make_app, read_state, state_path, 
 dl = load_downloader()
 check = Checker()
 
-# Seed a previous session before constructing the app.  The future schedule
-# also proves that restored unfinished jobs are not silently started.
+# Seed a previous session before constructing the app.  The legacy
+# schedule_at key (from versions that had a scheduler) must be ignored,
+# and restored unfinished jobs must not silently start.
 write_state(
     {
         "parts": 16,

@@ -29,8 +29,8 @@ xvfb-run -a python3 tests/test_two_accounts.py
 # حفظ قائمة التحميلات واسترجاعها من غير بدء تلقائي
 xvfb-run -a python3 tests/test_queue_persistence.py
 
-# الجدولة، إطفاء الجهاز بعد الانتهاء، والروابط المتعددة
-xvfb-run -a python3 tests/test_scheduler_shutdown_batch.py
+# إطفاء الجهاز بعد الانتهاء، والروابط المتعددة
+xvfb-run -a python3 tests/test_shutdown_batch.py
 
 # كوكيز المتصفح، التحقق من البروكسي، ومرور طلب حقيقي عبر بروكسي محلي
 xvfb-run -a python3 tests/test_cookies_proxy.py
@@ -40,6 +40,9 @@ xvfb-run -a python3 tests/test_segmentation.py
 
 # فك الضغط التلقائي بعد التحميل: zip وtar، ترقيم المجلدات، ورفض المسارات غير الآمنة
 xvfb-run -a python3 tests/test_auto_extract.py
+
+# معلومات التحميل المباشرة تحت الشريط: النسبة، الميجا، السرعة، والوقت المتبقي
+xvfb-run -a python3 tests/test_progress_info.py
 ```
 
 على ويندوز استبدل `xvfb-run -a python3` بـ `py`، مثال:

@@ -12,7 +12,6 @@ import time
 import tkinter as tk
 import urllib.parse
 import zipfile
-from datetime import datetime, timedelta
 from tkinter import ttk, filedialog, messagebox
 from concurrent.futures import ThreadPoolExecutor
 import requests
@@ -36,6 +35,97 @@ except Exception:
 # فاضي بعده لحد 8779 — كده كل حساب ويندوز له نسخته المستقلة.
 EXTENSION_PORT_MIN = 8765
 EXTENSION_PORT_MAX = 8779
+
+# ================= معلومات التحميل المباشرة =================
+# سطر الحالة تحت شريط التحميل بيوري: النسبة، كام ميجا نزلت من كام،
+# السرعة بالميجا/ث، والوقت المتبقي المتوقع — زي IDM.
+
+def _fmt_mb(num_bytes):
+    """حجم بالميجا برقم عشري واحد: 120.5"""
+    return f"{(num_bytes or 0) / (1024 * 1024):.1f}"
+
+
+def _fmt_speed(bytes_per_sec):
+    """سرعة مقروءة: «3.2 ميجا/ث» أو «512 كيلو/ث» للسرعات الصغيرة.
+    None لو السرعة مش معروفة أو صفر."""
+    if not bytes_per_sec or bytes_per_sec <= 0:
+        return None
+    mbps = bytes_per_sec / (1024 * 1024)
+    if mbps >= 0.1:
+        return f"{mbps:.1f} ميجا/ث"
+    return f"{bytes_per_sec / 1024:.0f} كيلو/ث"
+
+
+def _fmt_eta(seconds):
+    """وقت متبقي بصيغة MM:SS أو HH:MM:SS لو ساعة أو أكتر.
+    None لو الوقت مش معروف."""
+    if seconds is None or seconds < 0:
+        return None
+    seconds = int(seconds)
+    hours, rem = divmod(seconds, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def _progress_line(prefix, downloaded, total, speed_bps=None, eta_s=None):
+    """سطر معلومات تحميل واحد واضح، وبيتخطى الأجزاء المش معروفة:
+    «جاري تحميل الفيديو: 45.2% — 120.5 من 266.0 ميجا — السرعة
+    3.2 ميجا/ث — المتبقي حوالي 00:45»"""
+    parts = []
+    if total and total > 0:
+        percent = min(100.0, (downloaded or 0) / total * 100)
+        parts.append(f"{prefix}: {percent:.1f}%")
+        parts.append(f"{_fmt_mb(downloaded)} من {_fmt_mb(total)} ميجا")
+    else:
+        parts.append(prefix)
+        parts.append(f"نزل {_fmt_mb(downloaded)} ميجا")
+    speed = _fmt_speed(speed_bps)
+    if speed:
+        parts.append(f"السرعة {speed}")
+    eta = _fmt_eta(eta_s)
+    if eta:
+        parts.append(f"المتبقي حوالي {eta}")
+    return " — ".join(parts)
+
+
+class _SpeedTracker:
+    """حساب سرعة التحميل المباشر بتنعيم (متوسط متحرك) عشان الرقم
+    ما يتنططش مع كل قطعة بيانات. بيبدأ من حجم مستأنف معروف فالسرعة
+    ما تضربش في الأول."""
+
+    def __init__(self, initial_downloaded=0):
+        self._last_bytes = initial_downloaded or 0
+        self._last_time = None
+        self._speed = None
+
+    def update(self, downloaded, now=None):
+        """يرجع السرعة المنعّمة بايت/ث أو None لو لسه ما اتحسبتش."""
+        if now is None:
+            now = time.monotonic()
+        if self._last_time is None:
+            self._last_time = now
+            self._last_bytes = downloaded
+            return self._speed
+        dt = now - self._last_time
+        if dt < 0.25:
+            return self._speed
+        instant = max(0, downloaded - self._last_bytes) / dt
+        self._last_bytes = downloaded
+        self._last_time = now
+        if self._speed is None:
+            self._speed = instant
+        else:
+            self._speed = 0.7 * self._speed + 0.3 * instant
+        return self._speed
+
+    def eta(self, downloaded, total):
+        """الوقت المتبقي المتوقع بالثواني أو None."""
+        if not total or total <= downloaded or not self._speed:
+            return None
+        return (total - downloaded) / self._speed
+
 
 
 def _current_username():
@@ -195,9 +285,6 @@ class DownloadManagerApp:
         # عدد عمليات فك الضغط الشغالة دلوقتي — إطفاء الجهاز بيستناها
         self._extracting = 0
         self._extract_lock = threading.Lock()
-        # جدولة بدء التحميلات: وقت البدء (None = مفيش جدولة) — طول ما
-        # الجدولة مفعّلة ووقتها لسه ما جاش، المهام المنتظرة ما بتبدأش
-        self._schedule_at = None
         # إطفاء الجهاز بعد انتهاء التحميلات (للجلسة دي بس، مش بيتحفظ)
         self._shutdown_when_done = False
         self._shutdown_armed_done = False  # فيه تحميل اكتمل بعد التفعيل؟
@@ -211,6 +298,9 @@ class DownloadManagerApp:
         # طابور التحميلات: قائمة مهام + موزّع خلفي بيشغّل لحد العدد المختار بالتوازي
         self.jobs = []
         self._job_counter = 0
+        # آخر تحديث لسطر الحالة تحت الشريط — بنهدّي التحديثات المباشرة
+        # لحوالي 3 مرات في الثانية عشان الواجهة ما تتزحمش
+        self._last_label_update = 0.0
         self._active_jobs = set()
         self._queue_lock = threading.Lock()
         # قفل ملف الحالة: الحفظ بيحصل من الواجهة ومن خيوط التحميل مع بعض
@@ -232,8 +322,6 @@ class DownloadManagerApp:
         # استرجاع قائمة التحميلات من الجلسة اللي فاتت — اللي ما كملش
         # بيرجع متوقف مؤقتاً ومستني دوسة "متابعة"، مش بيبدأ لوحده
         self._restore_saved_jobs(saved_state.get("jobs"))
-        # عدّاد الجدولة الظاهر (بيتحدث كل ثانية)
-        self.root.after(1000, self._schedule_tick)
         # أيقونة جنب الساعة: قفل النافذة بيستخبى البرنامج في الخلفية
         # والاعتراض يفضل شغال (زي IDM)، والإغلاق الحقيقي من قايمة الأيقونة
         self._tray_icon = None
@@ -355,22 +443,6 @@ class DownloadManagerApp:
         ttk.Checkbutton(settings_frame, text="تصنيف تلقائي في مجلدات",
                         variable=self.categorize_var,
                         command=self._on_categorize_changed).pack(side="left")
-
-        # جدولة بدء التحميلات في وقت معين (زي IDM) — التحميلات المنتظرة
-        # ما بتبدأش قبل الوقت ده، والبرنامج يفضل شغال جنب الساعة عادي
-        schedule_frame = ttk.Frame(self.root, padding=(12, 2))
-        schedule_frame.pack(fill="x")
-        ttk.Label(schedule_frame, text="⏰ بدء التحميلات الساعة:").pack(side="left", padx=(0, 5))
-        self.schedule_entry = ttk.Entry(schedule_frame, width=7)
-        self.schedule_entry.insert(0, "02:00")
-        self.schedule_entry.pack(side="left", padx=(0, 5))
-        ttk.Button(schedule_frame, text="تفعيل الجدولة",
-                   command=self._arm_schedule).pack(side="left", padx=(0, 5))
-        ttk.Button(schedule_frame, text="إلغاء الجدولة",
-                   command=self._cancel_schedule).pack(side="left", padx=(0, 10))
-        self.schedule_status_label = ttk.Label(
-            schedule_frame, text="الجدولة: غير مفعّلة")
-        self.schedule_status_label.pack(side="left")
 
         # إطفاء الجهاز بعد انتهاء التحميلات — بعدّ تنازلي يقدر يتلغي
         shutdown_frame = ttk.Frame(self.root, padding=(12, 0))
@@ -1286,19 +1358,9 @@ class DownloadManagerApp:
         المستخدم (الافتراضي 1 — واحدة ورا التانية زي قبل كده بالظبط)."""
         persist_counter = 0
         while True:
-            # الجدولة: طول ما وقت البدء لسه ما جاش، المهام المنتظرة
-            # ما بتبدأش. أول ما الوقت ييجي الجدولة بتتلغي لوحدها
-            # والتحميلات تبدأ — حتى لو النافذة مستخبية جنب الساعة.
-            if self._schedule_at is not None \
-                    and datetime.now() >= self._schedule_at:
-                self._schedule_at = None
-                self._update_state(schedule_at=None)
-                self.update_status("⏰ حان وقت الجدولة — بدء التحميلات", 0)
             to_start = []
             with self._queue_lock:
                 slots = self._concurrent_count() - len(self._active_jobs)
-                if self._schedule_hold_active():
-                    slots = 0
                 if slots > 0:
                     for job in self.jobs:
                         if slots <= 0:
@@ -1347,7 +1409,7 @@ class DownloadManagerApp:
             job["status_text"] = "اكتمل ✅"
             # تحميل اكتمل — لو إطفاء الجهاز مفعّل، ده اللي بيجهّزه
             self._shutdown_armed_done = True
-            self.update_status(f"اكتمل: {job['title']}", 100)
+            self.update_status(f"اكتمل ✅: {job['title']}", 100)
             # لو الملف مضغوط والفك التلقائي شغال، يتفك في الخلفية
             self._maybe_auto_extract(job)
         except _Paused:
@@ -1388,12 +1450,38 @@ class DownloadManagerApp:
             # لو دي كانت آخر مهمة وإطفاء الجهاز مفعّل، يبدأ العدّ التنازلي
             self._maybe_shutdown()
 
-    def _set_job_progress(self, job, text, progress=None):
+    def _set_job_progress(self, job, text, progress=None, live=False):
+        """يحدّث سطر المهمة في القائمة وسطر الحالة تحت الشريط.
+        live=True لتحديثات التحميل المباشرة (نسبة/ميجا/سرعة/متبقي):
+        سطر الحالة بيوري أول تحميل شغال + عدد الباقيين، وبيتحدّث
+        بهدوء حوالي 3 مرات في الثانية من غير ما يتنطط بين المهام."""
         job["status_text"] = text
         if progress is not None:
             job["progress"] = progress
-        self.update_status(text, progress)
         self._refresh_queue_ui()
+        if not live:
+            job.pop("_live_text", None)
+            job.pop("_live_progress", None)
+            self.update_status(text, progress)
+            return
+        job["_live_text"] = text
+        job["_live_progress"] = progress
+        now = time.monotonic()
+        if now - self._last_label_update < 0.3 and (progress or 0) < 100:
+            return
+        self._last_label_update = now
+        with self._queue_lock:
+            active = [j for j in self.jobs
+                      if j["id"] in self._active_jobs and not j["removed"]]
+            live_jobs = [j for j in active if j.get("_live_text")]
+        if not live_jobs:
+            self.update_status(text, progress)
+            return
+        first = live_jobs[0]
+        label = first["_live_text"]
+        if len(active) > 1:
+            label += f" — +{len(active) - 1} تحميلات تانية شغالة"
+        self.update_status(label, first.get("_live_progress"))
 
     def _refresh_queue_ui(self):
         """يجدول تحديث القايمة على خيط الواجهة — مع منع التزاحم."""
@@ -1600,83 +1688,7 @@ class DownloadManagerApp:
             with yt_dlp.YoutubeDL(retry_opts) as ydl:
                 ydl.download([url])
 
-    # --- جدولة بدء التحميلات + إطفاء الجهاز بعد الانتهاء ---
-    @staticmethod
-    def _parse_schedule_time(text):
-        """يقرأ وقت بصيغة ساعة:دقيقة (بيقبل الأرقام العربية ٠١٢٣ كمان).
-        يرجع (ساعة، دقيقة) أو None لو الصيغة غلط."""
-        normalized = (text or "").strip()
-        for arabic, latin in zip("٠١٢٣٤٥٦٧٨٩", "0123456789"):
-            normalized = normalized.replace(arabic, latin)
-        m = re.fullmatch(r"(\d{1,2}):(\d{2})", normalized)
-        if not m:
-            return None
-        hour, minute = int(m.group(1)), int(m.group(2))
-        if hour > 23 or minute > 59:
-            return None
-        return hour, minute
-
-    def _arm_schedule(self):
-        parsed = self._parse_schedule_time(self.schedule_entry.get())
-        if parsed is None:
-            messagebox.showwarning(
-                "تنبيه", "اكتب الوقت بصيغة ساعة:دقيقة، زي 02:00 أو 23:30")
-            self.update_status("صيغة وقت الجدولة غلط — اكتبها زي 02:00", 0)
-            return
-        hour, minute = parsed
-        now = datetime.now()
-        target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        day_text = "النهاردة"
-        if target <= now:
-            target += timedelta(days=1)
-            day_text = "بكرة"
-        self._schedule_at = target
-        self._update_state(schedule_at=target.isoformat())
-        self._refresh_schedule_label()
-        self.update_status(
-            f"⏰ الجدولة مفعّلة: التحميلات هتبدأ {day_text} الساعة "
-            f"{hour:02d}:{minute:02d} — سيب البرنامج شغال (حتى لو جنب الساعة)", 0)
-
-    def _cancel_schedule(self):
-        if self._schedule_at is None:
-            self.update_status("مفيش جدولة مفعّلة أصلاً", 0)
-            return
-        self._schedule_at = None
-        self._update_state(schedule_at=None)
-        self._refresh_schedule_label()
-        self.update_status("اتلغت الجدولة — التحميلات المنتظرة هتبدأ على طول", 0)
-
-    def _schedule_hold_active(self):
-        return (self._schedule_at is not None
-                and datetime.now() < self._schedule_at)
-
-    def _refresh_schedule_label(self):
-        try:
-            if self._schedule_at is None:
-                self.schedule_status_label.config(text="الجدولة: غير مفعّلة")
-                return
-            remaining = self._schedule_at - datetime.now()
-            total_seconds = max(0, int(remaining.total_seconds()))
-            hours, rem = divmod(total_seconds, 3600)
-            minutes, seconds = divmod(rem, 60)
-            when = self._schedule_at.strftime("%H:%M")
-            if hours:
-                left = f"بعد {hours} ساعة و{minutes} دقيقة"
-            elif minutes:
-                left = f"بعد {minutes} دقيقة و{seconds} ثانية"
-            else:
-                left = f"بعد {seconds} ثانية"
-            self.schedule_status_label.config(
-                text=f"⏰ هتبدأ الساعة {when} ({left})")
-        except Exception:
-            pass
-
-    def _schedule_tick(self):
-        """عدّاد الجدولة الظاهر — بيشتغل كل ثانية طول ما البرنامج مفتوح،
-        حتى لو النافذة مستخبية جنب الساعة."""
-        self._refresh_schedule_label()
-        self.root.after(1000, self._schedule_tick)
-
+    # --- إطفاء الجهاز بعد الانتهاء ---
     def _on_shutdown_toggle(self):
         self._shutdown_when_done = bool(self.shutdown_var.get())
         if self._shutdown_when_done:
@@ -1867,7 +1879,7 @@ class DownloadManagerApp:
 
     def _update_state(self, **keys):
         """يحدّث مفاتيح معينة في ملف الحالة من غير ما يمسح الباقي
-        (الإعدادات، قائمة التحميلات، الجدولة... كل واحد بيتحفظ لوحده).
+        (الإعدادات، قائمة التحميلات... كل واحد بيتحفظ لوحده).
         الكتابة ذرية (ملف مؤقت + استبدال) وآمنة من أي خيط."""
         with self._state_lock:
             try:
@@ -2005,22 +2017,6 @@ class DownloadManagerApp:
             self._proxy = saved["proxy"]
             self.proxy_entry.delete(0, tk.END)
             self.proxy_entry.insert(0, self._proxy)
-        # استرجاع الجدولة لو كانت مفعّلة قبل القفل — لو وقتها عدى
-        # والبرنامج كان مقفول، بتتلغي بهدوء والتحميلات المسترجعة
-        # بتفضل متوقفة لحد ما المستخدم يدوس متابعة بنفسه
-        if isinstance(saved.get("schedule_at"), str):
-            try:
-                restored = datetime.fromisoformat(saved["schedule_at"])
-                if restored > datetime.now():
-                    self._schedule_at = restored
-                    self.schedule_entry.delete(0, tk.END)
-                    self.schedule_entry.insert(
-                        0, restored.strftime("%H:%M"))
-                    self._refresh_schedule_label()
-                else:
-                    self._update_state(schedule_at=None)
-            except Exception:
-                pass
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
             self.queue_toggle_btn.config(text="🔼 قائمة التحميلات")
@@ -2530,11 +2526,14 @@ class DownloadManagerApp:
                     # مع القائمة وبيفيد زرار فتح المجلد
                     job["filepath"] = d["filename"]
                 kind = "الصوت" if info.get("vcodec") == "none" else "الفيديو"
-                if total > 0:
-                    percent = (downloaded / total) * 100
-                    speed = d.get("_speed_str", "")
-                    self._set_job_progress(
-                        job, f"جاري تحميل {kind}: {percent:.1f}% | السرعة: {speed}", percent)
+                percent = (downloaded / total * 100) if total > 0 else None
+                # أرقام yt-dlp الحقيقية: نازل كام ميجا من كام، السرعة
+                # بالميجا/ث، والوقت المتبقي — حتى لو الحجم الكلي مش معروف
+                self._set_job_progress(
+                    job,
+                    _progress_line(f"جاري تحميل {kind}", downloaded, total,
+                                   d.get("speed"), d.get("eta")),
+                    percent, live=True)
             elif d["status"] == "finished":
                 # ملحوظة مهمة: دي بتتنده بعد كل ملف لوحده (الفيديو الأول وبعدين الصوت)،
                 # مش معناها إن الدمج بدأ — فمنعملش حاجة هنا، والدمج الحقيقي
@@ -2777,6 +2776,9 @@ class DownloadManagerApp:
         downloaded = sum(seg["pos"] - seg["start"] for seg in segments)
         last_save = [0.0]
         last_progress = [0.0]
+        # سرعة منعّمة ووقت متبقي لسطر الحالة (بيبدأ من اللي نزل قبل كده
+        # في الاستئناف عشان السرعة ما تضربش في الأول)
+        tracker = _SpeedTracker(downloaded)
 
         def save_state(force=False):
             now = time.monotonic()
@@ -2799,11 +2801,13 @@ class DownloadManagerApp:
                 return
             last_progress[0] = now
             percent = (downloaded / total_size) * 100 if total_size else 0
+            speed = tracker.update(downloaded, now)
             self._set_job_progress(
                 job,
-                f"تحميل متعدد ({num_threads} أجزاء): {percent:.1f}% "
-                f"({downloaded // 1024} KB / {total_size // 1024} KB)",
-                percent)
+                _progress_line(f"تحميل متعدد ({num_threads} أجزاء)",
+                               downloaded, total_size, speed,
+                               tracker.eta(downloaded, total_size)),
+                percent, live=True)
 
         def claim_segment(worker_id):
             """ياخد قطعة للشغل: قطعة فاضية الأول، وإلا يقسم أكبر جزء باقي
@@ -2968,6 +2972,7 @@ class DownloadManagerApp:
             total = total_size or (start_from + remaining if remaining else 0)
             downloaded_size = start_from
             last_progress = 0.0
+            tracker = _SpeedTracker(start_from)
 
             mode = "ab" if start_from > 0 else "wb"
             with open(part_path, mode) as file:
@@ -2979,12 +2984,19 @@ class DownloadManagerApp:
                         file.write(chunk)
                         downloaded_size += len(chunk)
                         now = time.monotonic()
-                        if total > 0 and (now - last_progress >= 0.25
-                                          or downloaded_size >= total):
+                        if now - last_progress >= 0.25 \
+                                or (total > 0 and downloaded_size >= total):
                             last_progress = now
-                            percent = (downloaded_size / total) * 100
+                            percent = (downloaded_size / total * 100) \
+                                if total > 0 else None
+                            speed = tracker.update(downloaded_size, now)
                             self._set_job_progress(
-                                job, f"جاري التحميل: {percent:.1f}%", percent)
+                                job,
+                                _progress_line(
+                                    "جاري التحميل", downloaded_size, total,
+                                    speed,
+                                    tracker.eta(downloaded_size, total)),
+                                percent, live=True)
         finally:
             try:
                 response.close()
