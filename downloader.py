@@ -131,7 +131,7 @@ class DownloadManagerApp:
     def __init__(self, root):
         self.root = root
         self.root.title("مدير التحميلات - Mini IDM")
-        self.root.geometry("700x700")
+        self.root.geometry("760x680")
         self.root.resizable(True, True)
 
         self.save_path = os.path.join(os.path.expanduser("~"), "Downloads")
@@ -245,8 +245,6 @@ class DownloadManagerApp:
         self._save_window_state()
         if getattr(self, "_tray_icon", None) is not None:
             self.root.withdraw()
-            self.update_status("البرنامج شغال في الخلفية جنب الساعة — "
-                               "دوس على الأيقونة عشان تفتحه")
         else:
             # مفيش أيقونة ساعة — تصغير عادي لشريط المهام والبرنامج شغال
             self.root.iconify()
@@ -255,8 +253,8 @@ class DownloadManagerApp:
         # قائمة "الملف" فوق النافذة — تصغير في الخلفية، حد السرعة، خروج نهائي
         self._build_file_menu()
         # إطار الرابط
-        url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (فيديو أو ملف مباشر)", padding=10)
-        url_frame.pack(fill="x", padx=15, pady=10)
+        url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (فيديو أو ملف مباشر)", padding=6)
+        url_frame.pack(fill="x", padx=12, pady=(6, 2))
 
         self.url_entry = ttk.Entry(url_frame, width=55)
         self.url_entry.pack(side="left", padx=(0, 10), expand=True, fill="x")
@@ -272,7 +270,7 @@ class DownloadManagerApp:
         self.paste_btn.pack(side="right", padx=(0, 5))
 
         # إطار اختيار الجودة (لليوتيوب)
-        quality_frame = ttk.Frame(self.root, padding=(15, 5))
+        quality_frame = ttk.Frame(self.root, padding=(12, 2))
         quality_frame.pack(fill="x")
 
         ttk.Label(quality_frame, text="الجودة (للفيديو):").pack(side="left", padx=(0, 10))
@@ -289,7 +287,7 @@ class DownloadManagerApp:
         self.parts_combo.bind("<<ComboboxSelected>>", self._on_parts_changed)
 
         # إعدادات إضافية: تحميلات متزامنة + حد سرعة + تصنيف تلقائي
-        settings_frame = ttk.Frame(self.root, padding=(15, 0))
+        settings_frame = ttk.Frame(self.root, padding=(12, 0))
         settings_frame.pack(fill="x")
 
         ttk.Label(settings_frame, text="تحميلات في نفس الوقت:").pack(side="left", padx=(0, 5))
@@ -314,7 +312,7 @@ class DownloadManagerApp:
 
         # جدولة بدء التحميلات في وقت معين (زي IDM) — التحميلات المنتظرة
         # ما بتبدأش قبل الوقت ده، والبرنامج يفضل شغال جنب الساعة عادي
-        schedule_frame = ttk.Frame(self.root, padding=(15, 5))
+        schedule_frame = ttk.Frame(self.root, padding=(12, 2))
         schedule_frame.pack(fill="x")
         ttk.Label(schedule_frame, text="⏰ بدء التحميلات الساعة:").pack(side="left", padx=(0, 5))
         self.schedule_entry = ttk.Entry(schedule_frame, width=7)
@@ -329,7 +327,7 @@ class DownloadManagerApp:
         self.schedule_status_label.pack(side="left")
 
         # إطفاء الجهاز بعد انتهاء التحميلات — بعدّ تنازلي يقدر يتلغي
-        shutdown_frame = ttk.Frame(self.root, padding=(15, 0))
+        shutdown_frame = ttk.Frame(self.root, padding=(12, 0))
         shutdown_frame.pack(fill="x")
         self.shutdown_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
@@ -343,7 +341,7 @@ class DownloadManagerApp:
         self.cancel_shutdown_btn.pack(side="left")
 
         # كوكيز المتصفح (للمواقع اللي محتاجة تسجيل دخول) + بروكسي اختياري
-        network_frame = ttk.Frame(self.root, padding=(15, 5))
+        network_frame = ttk.Frame(self.root, padding=(12, 2))
         network_frame.pack(fill="x")
         ttk.Label(network_frame, text="كوكيز المتصفح:").pack(side="left", padx=(0, 5))
         self.cookies_combo = ttk.Combobox(
@@ -360,7 +358,7 @@ class DownloadManagerApp:
                    command=self._apply_proxy).pack(side="left")
 
         # إطار مسار الحفظ
-        path_frame = ttk.Frame(self.root, padding=(15, 10))
+        path_frame = ttk.Frame(self.root, padding=(12, 3))
         path_frame.pack(fill="x")
 
         ttk.Label(path_frame, text="مسار الحفظ:").pack(side="left", padx=(0, 10))
@@ -371,17 +369,17 @@ class DownloadManagerApp:
         ttk.Button(path_frame, text="📂 فتح المجلد", command=self.open_save_folder).pack(side="right", padx=(0, 5))
 
         # شريط التقدم والحالة
-        progress_frame = ttk.LabelFrame(self.root, text="حالة التحميل", padding=10)
-        progress_frame.pack(fill="x", padx=15, pady=10)
+        progress_frame = ttk.LabelFrame(self.root, text="حالة التحميل", padding=6)
+        progress_frame.pack(fill="x", padx=12, pady=(3, 2))
 
         self.progress_bar = ttk.Progressbar(progress_frame, orient="horizontal", length=540, mode="determinate")
-        self.progress_bar.pack(pady=5)
+        self.progress_bar.pack(fill="x", pady=(0, 2))
 
         self.status_label = ttk.Label(progress_frame, text="جاهز للتحميل")
         self.status_label.pack()
 
         # أزرار الطابور
-        queue_btn_frame = ttk.Frame(self.root, padding=(15, 5))
+        queue_btn_frame = ttk.Frame(self.root, padding=(12, 2))
         queue_btn_frame.pack(fill="x")
 
         self.download_btn = ttk.Button(queue_btn_frame, text="⬇ بدء التحميل",
@@ -402,7 +400,7 @@ class DownloadManagerApp:
 
         # قائمة التحميلات
         queue_frame = ttk.LabelFrame(self.root, text="قائمة التحميلات", padding=5)
-        queue_frame.pack(fill="both", expand=True, padx=15, pady=5)
+        queue_frame.pack(fill="both", expand=True, padx=12, pady=(2, 3))
 
         # زر تصغير/تكبير القائمة
         self.queue_visible = True
@@ -411,7 +409,7 @@ class DownloadManagerApp:
         self.queue_toggle_btn.pack(anchor="w")
 
         self.queue_tree = ttk.Treeview(queue_frame, columns=("status", "progress"),
-                                       show="tree headings", height=8)
+                                       show="tree headings", height=5)
         self.queue_tree.heading("#0", text="الرابط / الاسم")
         self.queue_tree.heading("status", text="الحالة")
         self.queue_tree.heading("progress", text="النسبة")
@@ -420,19 +418,22 @@ class DownloadManagerApp:
         self.queue_tree.column("progress", width=70)
         self.queue_tree.pack(fill="both", expand=True)
 
-        # التشغيل التلقائي مع ويندوز (مستخبي جنب الساعة) — ويندوز بس
+        # سطر أخير واحد: تشغيل مع ويندوز (ويندوز بس) + عن البرنامج + المطوّر
+        # — في صف واحد بدل تلاتة عشان النافذة ما تطولش والسطر يفضل باين
+        footer_frame = ttk.Frame(self.root, padding=(12, 2))
+        footer_frame.pack(fill="x")
         if sys.platform == "win32":
             self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
             ttk.Checkbutton(
-                self.root,
+                footer_frame,
                 text="🚀 تشغيل مع ويندوز (مستخبي جنب الساعة)",
                 variable=self.autostart_var,
                 command=self._toggle_autostart,
-            ).pack(pady=(0, 2))
-
-        # زر "عن البرنامج" + سطر المطوّر — زي بطاقة About في تطبيق العربية
-        ttk.Button(self.root, text="ℹ️ عن البرنامج", command=self.show_about).pack(pady=(0, 2))
-        ttk.Label(self.root, text="المطوّر: أيمن خليل — aymankhalel@hotmail.com").pack(pady=(0, 10))
+            ).pack(side="left", padx=(0, 10))
+        ttk.Button(footer_frame, text="ℹ️ عن البرنامج",
+                   command=self.show_about).pack(side="left", padx=(0, 10))
+        ttk.Label(footer_frame,
+                  text="المطوّر: أيمن خليل — aymankhalel@hotmail.com").pack(side="left")
 
     def show_about(self):
         """نافذة تعريف بالبرنامج والمطوّر."""
@@ -1147,13 +1148,13 @@ class DownloadManagerApp:
             self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
             self.queue_visible = False
             if self.root.state() != "zoomed":
-                self.root.geometry("700x460")
+                self.root.geometry("760x400")
         else:
             self.queue_tree.pack(fill="both", expand=True)
             self.queue_toggle_btn.config(text="🔽 تصغير القائمة")
             self.queue_visible = True
             if self.root.state() != "zoomed":
-                self.root.geometry("700x700")
+                self.root.geometry("760x680")
         self._save_window_state()
 
     # --- حفظ واسترجاع حالة النافذة (الحجم، التكبير، إخفاء القايمة) ---
@@ -1742,8 +1743,6 @@ class DownloadManagerApp:
         self._save_window_state()
         if self._tray_icon is not None:
             self.root.withdraw()
-            self.update_status("البرنامج شغال في الخلفية جنب الساعة — "
-                               "دوس على الأيقونة عشان تفتحه")
             return
         self.root.destroy()
 
