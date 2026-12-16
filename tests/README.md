@@ -43,6 +43,9 @@ xvfb-run -a python3 tests/test_auto_extract.py
 
 # معلومات التحميل المباشرة تحت الشريط: النسبة، الميجا، السرعة، والوقت المتبقي
 xvfb-run -a python3 tests/test_progress_info.py
+
+# البدء مصغّراً جنب الساعة: الافتراضي، الحفظ، وعدم الإخفاء من غير أيقونة
+xvfb-run -a python3 tests/test_start_minimized.py
 ```
 
 على ويندوز استبدل `xvfb-run -a python3` بـ `py`، مثال:

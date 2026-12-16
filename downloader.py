@@ -36,6 +36,18 @@ except Exception:
 EXTENSION_PORT_MIN = 8765
 EXTENSION_PORT_MAX = 8779
 
+
+def _should_start_hidden(argv, start_minimized, tray_available):
+    """يبدأ البرنامج مستخبي جنب الساعة ولا نافذته ظاهرة؟
+
+    مستخبي في حالتين: التشغيل مع ويندوز (--tray) أو إعداد «البدء
+    مصغّراً جنب الساعة» شغال. ولو مفيش أيقونة ساعة أصلاً (المكتبة
+    مش موجودة أو فشلت) النافذة تظهر دايماً — ممنوع البرنامج يبدأ
+    مستخبي ومفيش طريقة ترجّعه."""
+    if not tray_available:
+        return False
+    return "--tray" in argv or bool(start_minimized)
+
 # ================= معلومات التحميل المباشرة =================
 # سطر الحالة تحت شريط التحميل بيوري: النسبة، كام ميجا نزلت من كام،
 # السرعة بالميجا/ث، والوقت المتبقي المتوقع — زي IDM.
@@ -282,6 +294,9 @@ class DownloadManagerApp:
         self._categorize = True
         # فك ضغط الملفات المضغوطة تلقائياً بعد اكتمال تحميلها
         self._auto_extract = True
+        # البدء مصغّراً جنب الساعة بدل ما النافذة تفضل على سطح المكتب
+        # (افتراضي شغال — بيتلغي من قائمة الملف)
+        self._start_minimized = True
         # عدد عمليات فك الضغط الشغالة دلوقتي — إطفاء الجهاز بيستناها
         self._extracting = 0
         self._extract_lock = threading.Lock()
@@ -327,8 +342,11 @@ class DownloadManagerApp:
         self._tray_icon = None
         self._start_tray()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        if "--tray" in sys.argv and self._tray_icon is not None:
-            # التشغيل مع ويندوز: يبدأ مستخبي جنب الساعة
+        if _should_start_hidden(sys.argv, self._start_minimized,
+                                self._tray_icon is not None):
+            # يبدأ مستخبي جنب الساعة: التشغيل مع ويندوز (--tray) أو
+            # إعداد «البدء مصغّراً جنب الساعة» — الفتح من الأيقونة أو
+            # من الإضافة أو تشغيل البرنامج تاني بيجيب النافذة قدام
             self.root.withdraw()
 
     @property
@@ -350,13 +368,20 @@ class DownloadManagerApp:
 
     def _build_file_menu(self):
         """قائمة "الملف" في أعلى النافذة:
-        تصغير (يفضل شغال في الخلفية) / حد السرعة / خروج نهائي.
+        تصغير (يفضل شغال في الخلفية) / البدء مصغّراً جنب الساعة /
+        حد السرعة / خروج نهائي.
         حد السرعة من القائمة هو نفسه اختيار صف الإعدادات وبيتزامن معاه."""
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=0)
         file_menu.add_command(
             label="تصغير (يفضل شغال في الخلفية)",
             command=self._minimize_to_background)
+        self._start_minimized_var = tk.BooleanVar(
+            value=self._start_minimized)
+        file_menu.add_checkbutton(
+            label="البدء مصغّراً جنب الساعة",
+            variable=self._start_minimized_var,
+            command=self._on_start_minimized_changed)
         speed_menu = tk.Menu(file_menu, tearoff=0)
         self._speed_menu_var = tk.DoubleVar(value=self._speed_limit_mbps)
         for label, value in (("بلا حد", 0.0), ("1 ميجا/ث", 1.0),
@@ -572,7 +597,8 @@ class DownloadManagerApp:
         if self._tray_icon is not None:
             tray = ("\n\nقفل النافذة بيستخبى البرنامج جنب الساعة ويكمّل شغل "
                     "في الخلفية.\nالإغلاق الحقيقي: كليك يمين على الأيقونة "
-                    "← إغلاق البرنامج.")
+                    "← إغلاق البرنامج.\nالبرنامج بيبدأ مصغّراً جنب الساعة — "
+                    "تقدر تلغي ده من قائمة الملف.")
         else:
             tray = ""
         messagebox.showinfo(
@@ -1594,6 +1620,15 @@ class DownloadManagerApp:
             "التصنيف التلقائي في مجلدات: شغال ✅" if self._categorize
             else "التصنيف التلقائي: مقفول — كل حاجة في مسار الحفظ", 0)
 
+    def _on_start_minimized_changed(self):
+        self._start_minimized = bool(self._start_minimized_var.get())
+        self._save_window_state()
+        self.update_status(
+            "البدء مصغّراً جنب الساعة: شغال ✅ — البرنامج هيفتح مستخبي "
+            "جنب الساعة" if self._start_minimized
+            else "البدء مصغّراً جنب الساعة: مقفول — النافذة هتظهر على "
+                 "سطح المكتب عند الفتح", 0)
+
     def _on_auto_extract_changed(self):
         self._auto_extract = bool(self.auto_extract_var.get())
         self._save_window_state()
@@ -1903,6 +1938,7 @@ class DownloadManagerApp:
                 speed_limit_mbps=self._speed_limit_mbps,
                 categorize=self._categorize,
                 auto_extract=self._auto_extract,
+                start_minimized=self._start_minimized,
                 save_path=self.save_path,
             )
         except Exception:
@@ -2007,6 +2043,10 @@ class DownloadManagerApp:
         if isinstance(saved.get("auto_extract"), bool):
             self._auto_extract = saved["auto_extract"]
             self.auto_extract_var.set(self._auto_extract)
+        if isinstance(saved.get("start_minimized"), bool):
+            self._start_minimized = saved["start_minimized"]
+            if hasattr(self, "_start_minimized_var"):
+                self._start_minimized_var.set(self._start_minimized)
         if saved.get("cookies_browser") in self.COOKIES_CHOICES.values():
             self._cookies_browser = saved["cookies_browser"]
             for label, value in self.COOKIES_CHOICES.items():
