@@ -6,6 +6,9 @@
 // زرار الفيديو: بيبعت الرابط بس للبرنامج، والبرنامج بيفتح نافذته قدامك عشان
 // تختار الجودة وتدوس بدء التحميل — من غير تحميل أوتوماتيك.
 // زرار رابط الملف المباشر: بيتضاف للطابور على طول (الملف ملهوش جودة).
+// من الإصدار 1.9 السكربت بيشتغل جوه الإطارات المضمّنة كمان (all_frames):
+// مشغّل الفيلم في مواقع الأفلام بيبقى جوه iframe من موقع تاني، فمن غير
+// كده الزرار ما كانش بيظهر أصلاً. كل إطار بيبعت رابط نفسه (رابط المشغّل).
 (function () {
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
                      ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
@@ -91,9 +94,25 @@
     }
   }
 
+  // رابط الإطار الحالي اللي ينفع يتبعت للبرنامج: رابط الإطار نفسه لو
+  // http/https (في المشغّل المضمّن ده رابط المشغّل، والبرنامج يفحصه)،
+  // ولو الإطار about:blank/blob/data نرجع لرابط الصفحة اللي فتحته
+  // (referrer) لو موجود، وغير كده مفيش رابط صالح.
+  function framePageUrl() {
+    if (/^https?:\/\//i.test(location.href)) return location.href;
+    if (document.referrer && /^https?:\/\//i.test(document.referrer)) {
+      return document.referrer;
+    }
+    return null;
+  }
+
   // زرار الفيديو: الرابط بس يروح للبرنامج، والبرنامج بيفتح نافذته قدامك
   // عشان تختار الجودة وتدوس بدء التحميل — من غير تحميل أوتوماتيك
   async function openInApp(url) {
+    if (!url || !/^https?:\/\//i.test(url)) {
+      showToast("مش قادر أوصل لرابط الفيديو في الصفحة دي", false);
+      return;
+    }
     const data = await callApp("mini-idm-open", url);
     if (!data) {
       showToast("افتح برنامج Mini IDM الأول، وبعدين جرّب تاني", false);
@@ -105,13 +124,14 @@
   function pageVideoUrl(video) {
     const host = location.hostname;
     // يوتيوب: رابط الفيديو نفسه مش رابط تحميل، فبنبعت رابط الصفحة والبرنامج يفحصه
-    if (host.includes("youtube.com") || host.includes("youtu.be")) return location.href;
+    if (host.includes("youtube.com") || host.includes("youtu.be")) return framePageUrl();
     const src = video.currentSrc || video.src || "";
     if (src && src.startsWith("http")) return src;
     const source = video.querySelector("source");
     if (source && source.src && source.src.startsWith("http")) return source.src;
-    // صفحات الأفلام: البرنامج يفحص الصفحة نفسها بأداة الفيديو
-    return location.href;
+    // صفحات ومشغّلات الأفلام: البرنامج يفحص رابط الإطار نفسه بأداة الفيديو
+    // (في المشغّل المضمّن ده رابط المشغّل، مش رابط صفحة الفيلم)
+    return framePageUrl();
   }
 
   // زرار عائم واحد يظهر فوق الفيديو اللي الماوس عليه (زي IDM)
@@ -152,12 +172,37 @@
     clearTimeout(hideTimer);
   }
 
+  // الفيديوهات المعروفة في الإطار ده — عشان حركة الماوس تلاقيها بسرعة
+  let knownVideos = [];
+
   function watchVideo(video) {
     if (video._miniIdmWatched) return;
     video._miniIdmWatched = true;
     video.addEventListener("mouseenter", () => showForVideo(video));
     video.addEventListener("mouseleave", scheduleHide);
   }
+
+  // مشغّلات الأفلام المضمّنة بتغطي الفيديو بطبقة تحكم، فالماوس ما بيوصلش
+  // للفيديو نفسه وحدث mouseenter ما بيحصلش. فبنتابع حركة الماوس على
+  // الإطار كله: لو المؤشر جوه مستطيل فيديو كبير كفاية، نظهر الزرار فوقه.
+  let lastMoveCheck = 0;
+  document.addEventListener("mousemove", (e) => {
+    const now = Date.now();
+    if (now - lastMoveCheck < 120) return;
+    lastMoveCheck = now;
+    for (const video of knownVideos) {
+      const r = video.getBoundingClientRect();
+      if (r.width < 120 || r.height < 60) continue; // صغير/إعلان — سيبه
+      if (e.clientX >= r.left && e.clientX <= r.right
+          && e.clientY >= r.top && e.clientY <= r.bottom) {
+        showForVideo(video);
+        return;
+      }
+    }
+    scheduleHide();
+  });
+  // التمرير بيحرّك الفيديو من تحت الزرار الثابت — نخفيه لحد حركة ماوس جديدة
+  document.addEventListener("scroll", scheduleHide, true);
 
   function watchFileLink(a) {
     if (a._miniIdmWatched) return;
@@ -232,13 +277,14 @@
       e.preventDefault();
       e.stopPropagation();
       // في متجر مايكروسوفت نبعت رابط المثبّت نفسه، مش رابط الصفحة
-      openInApp(installerUrl || location.href);
+      openInApp(installerUrl || framePageUrl());
     });
     el.after(btn);
   }
 
   function scan() {
-    document.querySelectorAll("video").forEach(watchVideo);
+    knownVideos = Array.from(document.querySelectorAll("video"));
+    knownVideos.forEach(watchVideo);
     document.querySelectorAll("a[href]").forEach((a) => {
       if (isFileLink(a.href)) watchFileLink(a);
       else if (isDownloadText(a.textContent) || isDownloadText(a.href)

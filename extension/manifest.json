@@ -8,6 +8,7 @@
   },
   "content_scripts": [
     {
+      "all_frames": true,
       "js": [
         "content.js"
       ],
@@ -30,5 +31,5 @@
     "downloads",
     "storage"
   ],
-  "version": "1.8"
+  "version": "1.9"
 }

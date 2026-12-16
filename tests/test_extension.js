@@ -1,8 +1,11 @@
 /* Extension routing + port-resolution harness with mocked chrome APIs.
- * Verifies the manifest permission surface (1.8: local host any port +
- * storage for the remembered port) and that the background worker finds
+ * Verifies the manifest permission surface (1.9: local host any port +
+ * storage for the remembered port + all_frames so the button appears
+ * inside embedded movie players), that the background worker finds
  * the right Mini IDM instance when two Windows accounts each run one
- * on a different port (8765-8779).
+ * on a different port (8765-8779), that blob:/data: downloads are
+ * left to the browser, and that content.js inside a subframe injects
+ * one button and sends the frame's own URL.
  * Run: node tests/test_extension.js
  */
 const fs = require('fs');
@@ -21,7 +24,11 @@ function check(name, condition) {
 // ---------- manifest / permission surface ----------
 const manifest = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8'));
-check('manifest version is 1.8', manifest.version === '1.8');
+check('manifest version is 1.9', manifest.version === '1.9');
+check('content script runs in all frames (embedded players)',
+  manifest.content_scripts[0].all_frames === true);
+check('about:blank frames stay excluded (match_about_blank default)',
+  manifest.content_scripts[0].match_about_blank !== true);
 check('host_permissions local app only, any fallback port',
   JSON.stringify(manifest.host_permissions) ===
     JSON.stringify(['http://127.0.0.1/*']));
@@ -283,6 +290,214 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
     popupMessages.length === 1 &&
     popupMessages[0].type === 'mini-idm-set-port' &&
     popupMessages[0].port === 8767);
+
+  // ----- blob:/data: downloads cannot be forwarded — leave to browser -----
+  env = loadBackground({ instances: { 8765: 'papa' } });
+  env.currentItem = {
+    id: 10, url: 'blob:https://movies.example.invalid/9f2c',
+    filename: 'movie.mp4', mime: 'video/mp4',
+  };
+  await env.created(env.currentItem);
+  await tick();
+  check('blob: download left to browser (no pause/cancel/forward)',
+    env.calls.length === 0);
+  env.currentItem = {
+    id: 11, url: 'data:video/mp4;base64,AAAA',
+    filename: 'movie.mp4', mime: 'video/mp4',
+  };
+  await env.created(env.currentItem);
+  await tick();
+  check('data: download left to browser (no pause/cancel/forward)',
+    env.calls.length === 0);
+  // ...but a real http video download still intercepts.
+  env.calls.length = 0;
+  env.currentItem = {
+    id: 12, url: 'https://cdn.example.invalid/movie.mp4',
+    filename: 'movie.mp4', mime: 'video/mp4',
+  };
+  await env.created(env.currentItem);
+  await tick();
+  check('http mp4 download still intercepted',
+    env.calls.some((c) => c[0] === 'cancel' && c[1] === 12));
+
+  // ---------- content.js harness (minimal DOM stub) ----------
+  function makeElement(tag) {
+    const el = {
+      tagName: tag.toUpperCase(), style: {}, children: [], listeners: {},
+      textContent: '', title: '', id: '', href: '', src: '', currentSrc: '',
+      _rect: { width: 640, height: 360, top: 10, left: 10, right: 650, bottom: 370 },
+      addEventListener: (type, fn) => {
+        (el.listeners[type] = el.listeners[type] || []).push(fn);
+      },
+      dispatch: (type, event = {}) => {
+        (el.listeners[type] || []).forEach((fn) =>
+          fn({ stopPropagation() {}, preventDefault() {}, ...event }));
+      },
+      appendChild: (child) => { el.children.push(child); return child; },
+      after: (node) => { el._after = node; },
+      remove: () => { el._removed = true; },
+      getBoundingClientRect: () => el._rect,
+      getClientRects: () => [el._rect],
+      querySelector: () => null,
+      closest: () => null,
+    };
+    return el;
+  }
+  function loadContent({ url, referrer = '', videos = [], links = [] }) {
+    const messages = [];
+    const body = makeElement('body');
+    const created = [];
+    let mutationCallback = null;
+    const docListeners = {};
+    const parsed = new URL(url === 'about:blank' ? 'https://blank.invalid/' : url);
+    const documentStub = {
+      body,
+      referrer,
+      documentElement: makeElement('html'),
+      createElement: (tag) => {
+        const el = makeElement(tag);
+        created.push(el);
+        return el;
+      },
+      getElementById: (id) =>
+        body.children.find((c) => c.id === id && !c._removed) || null,
+      querySelectorAll: (selector) => {
+        if (selector === 'video') return videos;
+        if (selector === 'a[href]') return links;
+        return [];
+      },
+      addEventListener: (type, fn) => {
+        (docListeners[type] = docListeners[type] || []).push(fn);
+      },
+    };
+    const context = vm.createContext({
+      document: documentStub,
+      location: {
+        href: url,
+        hostname: url === 'about:blank' ? '' : parsed.hostname,
+        pathname: parsed.pathname,
+      },
+      window: {},
+      chrome: {
+        runtime: {
+          lastError: null,
+          sendMessage: (message, callback) => {
+            messages.push(message);
+            callback({ ok: true, message: 'ok' });
+          },
+        },
+      },
+      MutationObserver: class {
+        constructor(cb) { mutationCallback = cb; }
+        observe() {}
+      },
+      console, setTimeout, clearTimeout, Date,
+    });
+    vm.runInContext(
+      fs.readFileSync(path.join(ROOT, 'extension', 'content.js'), 'utf8'),
+      context);
+    return {
+      messages, body, created,
+      floatButtons: () => body.children.filter(
+        (c) => c.tagName === 'BUTTON' && c.textContent.includes('Mini IDM')),
+      toast: () => body.children.find((c) => c.id === 'mini-idm-toast'),
+      mousemove: (x, y) => (docListeners.mousemove || []).forEach(
+        (fn) => fn({ clientX: x, clientY: y })),
+      rescan: async () => { mutationCallback(); await tick(); await tick(); },
+    };
+  }
+  function makeVideo(src, rect) {
+    const v = makeElement('video');
+    v.currentSrc = src;
+    if (rect) v._rect = rect;
+    return v;
+  }
+
+  // Embedded movie player (cross-origin iframe, blob stream): hovering
+  // the player area shows the button even though the overlay covers the
+  // video element itself; clicking sends the FRAME url to the app.
+  let frameVideo = makeVideo('blob:https://player.example.invalid/abc');
+  let page = loadContent({
+    url: 'https://player.example.invalid/embed/12345',
+    referrer: 'https://movies.example.invalid/watch/7',
+    videos: [frameVideo],
+  });
+  page.mousemove(300, 200); // pointer over player overlay, inside video rect
+  check('subframe: button appears over embedded player on hover',
+    page.floatButtons().length === 1 &&
+    page.floatButtons()[0].style.display === 'block');
+  page.floatButtons()[0].dispatch('click');
+  await tick();
+  check('subframe: click sends frame (embed) URL via mini-idm-open',
+    page.messages.length === 1 &&
+    page.messages[0].type === 'mini-idm-open' &&
+    page.messages[0].url === 'https://player.example.invalid/embed/12345');
+  await page.rescan();
+  page.mousemove(300, 200);
+  check('subframe: rescan does not duplicate the button',
+    page.floatButtons().length === 1);
+
+  // Embedded player with a direct http stream: send the stream URL.
+  frameVideo = makeVideo('https://cdn.example.invalid/movie.mp4');
+  page = loadContent({
+    url: 'https://player.example.invalid/embed/999',
+    videos: [frameVideo],
+  });
+  frameVideo.dispatch('mouseenter');
+  page.floatButtons()[0].dispatch('click');
+  await tick();
+  check('subframe: direct http stream URL sent instead of embed URL',
+    page.messages.length === 1 &&
+    page.messages[0].url === 'https://cdn.example.invalid/movie.mp4');
+
+  // Tiny ad/preview video in a frame: no button.
+  frameVideo = makeVideo('blob:https://ads.example.invalid/x',
+    { width: 100, height: 50, top: 0, left: 0, right: 100, bottom: 50 });
+  page = loadContent({
+    url: 'https://ads.example.invalid/banner',
+    videos: [frameVideo],
+  });
+  page.mousemove(50, 25);
+  frameVideo.dispatch('mouseenter');
+  check('subframe: tiny video gets no visible button',
+    page.floatButtons().every((b) => b.style.display !== 'block'));
+
+  // about:blank frame with a referrer: fall back to the referring page.
+  frameVideo = makeVideo('blob:https://movies.example.invalid/x');
+  page = loadContent({
+    url: 'about:blank',
+    referrer: 'https://movies.example.invalid/watch/7',
+    videos: [frameVideo],
+  });
+  frameVideo.dispatch('mouseenter');
+  page.floatButtons()[0].dispatch('click');
+  await tick();
+  check('about:blank frame falls back to referrer URL',
+    page.messages.length === 1 &&
+    page.messages[0].url === 'https://movies.example.invalid/watch/7');
+
+  // about:blank with no referrer: no message, Arabic toast instead.
+  frameVideo = makeVideo('blob:https://movies.example.invalid/x');
+  page = loadContent({ url: 'about:blank', videos: [frameVideo] });
+  frameVideo.dispatch('mouseenter');
+  page.floatButtons()[0].dispatch('click');
+  await tick();
+  check('about:blank without referrer sends nothing, shows toast',
+    page.messages.length === 0 && Boolean(page.toast()));
+
+  // Top frame YouTube behavior unchanged: page URL sent, one button.
+  frameVideo = makeVideo('blob:https://www.youtube.com/xyz');
+  page = loadContent({
+    url: 'https://www.youtube.com/watch?v=EXAMPLE',
+    videos: [frameVideo],
+  });
+  frameVideo.dispatch('mouseenter');
+  page.floatButtons()[0].dispatch('click');
+  await tick();
+  check('top frame YouTube still sends the watch page URL',
+    page.messages.length === 1 &&
+    page.messages[0].url === 'https://www.youtube.com/watch?v=EXAMPLE' &&
+    page.floatButtons().length === 1);
 
   console.log(`\n${passed}/${total} PASS`);
   process.exit(passed === total ? 0 : 1);

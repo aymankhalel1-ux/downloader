@@ -67,6 +67,10 @@
   function isDownloadItem(item) {
     if (!item || item.byExtensionId) return false; // تحميل بدأته إضافة تانية — سيبه
     const url = item.finalUrl || item.url || "";
+    // روابط blob:/data: مولّدة جوه الصفحة ومفيش رابط حقيقي يتبعت
+    // للبرنامج — لو اعترضناها هنوقف تحميل المتصفح ونضيّع الملف،
+    // فبنسيبها للمتصفح يكملها عادي مهما كان اسم الملف أو نوعه.
+    if (!/^https?:\/\//i.test(url)) return false;
     if (isFileUrl(url)) return true;
     if (item.filename && isFileUrl("http://x/" + item.filename)) return true;
     const mime = (item.mime || "").toLowerCase();
