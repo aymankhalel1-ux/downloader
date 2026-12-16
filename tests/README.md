@@ -23,6 +23,9 @@ node tests/test_extension.js
 # حماية المستمع المحلي: الهيدر الخاص، POST فقط، ورفض مصادر الويب
 xvfb-run -a python3 tests/test_listener_auth.py
 
+# حسابين ويندوز: منفذ بديل لكل حساب، تعريف النسخة، وفحص النسخة الواحدة
+xvfb-run -a python3 tests/test_two_accounts.py
+
 # حفظ قائمة التحميلات واسترجاعها من غير بدء تلقائي
 xvfb-run -a python3 tests/test_queue_persistence.py
 
@@ -49,5 +52,5 @@ py tests\test_queue_persistence.py
 
 ## ملاحظات
 
-- اختبار المستمع بيستخدم المنفذ المحلي `8765`، فاقفل برنامج Mini IDM قبل تشغيله عشان المنفذ يبقى فاضي.
+- اختبارات المستمع والحسابين بتستخدم المنافذ المحلية `8765-8779`، فاقفل برنامج Mini IDM قبل تشغيلها عشان المنافذ تبقى فاضية.
 - مجلد `tests/` للمطوّرين بس؛ مش بيتدخل في بناء الـ exe ولا في ملف التثبيت (Setup).

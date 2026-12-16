@@ -1,3 +1,4 @@
+import getpass
 import http.server
 import json
 import os
@@ -28,6 +29,40 @@ except Exception:
     Image = None
     ImageDraw = None
     _TRAY_AVAILABLE = False
+
+
+# منافذ المستمع المحلي: بنجرّب 8765 الأول، ولو مشغول (مثلاً نسخة
+# البرنامج شغالة في حساب ويندوز تاني على نفس الجهاز) بناخد أول منفذ
+# فاضي بعده لحد 8779 — كده كل حساب ويندوز له نسخته المستقلة.
+EXTENSION_PORT_MIN = 8765
+EXTENSION_PORT_MAX = 8779
+
+
+def _current_username():
+    """اسم مستخدم نظام التشغيل الحالي — عشان نميّز نسخة البرنامج
+    بتاعة الحساب ده عن نسخة شغالة في حساب تاني على نفس الجهاز."""
+    try:
+        return getpass.getuser() or ""
+    except Exception:
+        return (os.environ.get("USERNAME") or os.environ.get("USER") or "")
+
+
+def _ping_instance(port, timeout=0.4):
+    """يسأل منفذاً محلياً: إنت Mini IDM؟ ويرجع بيانات التعريف
+    (ok/app/username/port) أو None لو مفيش رد صالح."""
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/ping",
+            headers={"X-MiniIDM-Client": "extension"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if isinstance(data, dict) and data.get("ok") \
+                and data.get("app") == "Mini IDM":
+            return data
+    except Exception:
+        pass
+    return None
 
 
 def _find_ffmpeg():
@@ -185,6 +220,8 @@ class DownloadManagerApp:
 
         # مستمع محلي لإضافة المتصفح: بيستقبل روابط من الإضافة على نفس الجهاز بس
         self._extension_listener_on = False
+        self._listener_port = None  # المنفذ الفعلي بعد الربط (8765 أو بديل)
+        self._username = _current_username()
         threading.Thread(target=self._start_extension_listener, daemon=True).start()
 
         self._build_ui()
@@ -454,9 +491,12 @@ class DownloadManagerApp:
     def show_about(self):
         """نافذة تعريف بالبرنامج والمطوّر."""
         if self._extension_listener_on:
-            ext = "إضافة المتصفح: شغالة ✅ (افتح أي فيديو ودوس زرار التحميل)"
+            ext = ("إضافة المتصفح: شغالة ✅ (افتح أي فيديو ودوس زرار التحميل)\n"
+                   f"منفذ الاتصال بالإضافة: {self._listener_port} — "
+                   f"حساب ويندوز: {self._username or 'غير معروف'}")
         else:
-            ext = "إضافة المتصفح: مش شغالة (المنفذ مشغول)"
+            ext = ("إضافة المتصفح: مش شغالة "
+                   f"(كل المنافذ {EXTENSION_PORT_MIN}-{EXTENSION_PORT_MAX} مشغولة)")
         if self._tray_icon is not None:
             tray = ("\n\nقفل النافذة بيستخبى البرنامج جنب الساعة ويكمّل شغل "
                     "في الخلفية.\nالإغلاق الحقيقي: كليك يمين على الأيقونة "
@@ -967,12 +1007,14 @@ class DownloadManagerApp:
                 self._download_direct_file(job)
 
     # ================= إضافة المتصفح =================
-    EXTENSION_PORT = 8765   # منفذ محلي بس (127.0.0.1) — الإضافة بتكلم البرنامج منه
+    EXTENSION_PORT = EXTENSION_PORT_MIN   # أول منفذ بنجرّبه (127.0.0.1 بس)
 
     def _start_extension_listener(self):
         """سيرفر محلي صغير: الإضافة بتبعت رابط فيديو/ملف فيتضاف للطابور.
         مربوط على 127.0.0.1 بس، فمحدش من برّه الجهاز يقدر يوصله.
-        لو المنفذ مشغول (مثلاً نسخة تانية من البرنامج) بيتخطى بهدوء."""
+        بنجرّب 8765 الأول، ولو مشغول (مثلاً نسخة البرنامج شغالة في
+        حساب ويندوز تاني) بناخد أول منفذ فاضي لحد 8779، فكل حساب
+        يبقى له نسخته المستقلة والإضافة تعرف توصله."""
         app = self
 
         class _ExtensionHandler(http.server.BaseHTTPRequestHandler):
@@ -1048,6 +1090,14 @@ class DownloadManagerApp:
                 except (BrokenPipeError, ConnectionResetError):
                     pass  # الإضافة قفلت الاتصال قبل ما تقرأ الرد — مش مشكلة
 
+            def _ping_payload(self):
+                # تعريف النسخة دي: اسم البرنامج + حساب ويندوز + المنفذ —
+                # الإضافة وفحص النسخة الواحدة بيستخدموه عشان يميّزوا
+                # نسخة الحساب ده عن نسخة حساب تاني على نفس الجهاز.
+                return {"ok": True, "app": "Mini IDM",
+                        "username": app._username,
+                        "port": app._listener_port}
+
             def do_GET(self):
                 # GET للـ ping بس (فحص إن البرنامج شغال) وبالهيدر الخاص.
                 # العمليات اللي بتغيّر حالة البرنامج (/add و/open و/show)
@@ -1057,7 +1107,7 @@ class DownloadManagerApp:
                     return
                 parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/ping":
-                    self._send_json({"ok": True, "app": "Mini IDM"})
+                    self._send_json(self._ping_payload())
                     return
                 if parsed.path in ("/add", "/open", "/show"):
                     self._send_json(
@@ -1072,7 +1122,7 @@ class DownloadManagerApp:
                     return
                 parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/ping":
-                    self._send_json({"ok": True, "app": "Mini IDM"})
+                    self._send_json(self._ping_payload())
                     return
                 if parsed.path == "/add":
                     ok, msg = app._extension_add_url(self._request_url(parsed))
@@ -1092,12 +1142,27 @@ class DownloadManagerApp:
                     return
                 self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
 
-        try:
-            server = http.server.ThreadingHTTPServer(
-                ("127.0.0.1", self.EXTENSION_PORT), _ExtensionHandler)
-        except OSError:
+        server = None
+        for port in range(EXTENSION_PORT_MIN, EXTENSION_PORT_MAX + 1):
+            try:
+                server = http.server.ThreadingHTTPServer(
+                    ("127.0.0.1", port), _ExtensionHandler)
+                self._listener_port = port
+                break
+            except OSError:
+                continue  # المنفذ مشغول — جرّب اللي بعده
+        if server is None:
             return
         self._extension_listener_on = True
+        if self._listener_port != self.EXTENSION_PORT:
+            # منفذ بديل: غالباً نسخة تانية شغالة في حساب ويندوز تاني.
+            # نبلّغ المستخدم في شريط الحالة (بعد ما الواجهة تجهز).
+            msg = (f"الاتصال بالإضافة على منفذ بديل {self._listener_port} "
+                   f"(حساب {self._username}) — الإضافة هتلاقيه لوحدها")
+            try:
+                self.root.after(800, lambda: self.update_status(msg, 0))
+            except Exception:
+                pass
         try:
             server.serve_forever()
         except Exception:
@@ -2935,28 +3000,40 @@ class DownloadManagerApp:
         job["progress"] = 100.0
 
 
-def _already_running():
-    """لو نسخة تانية من البرنامج شغالة (في الخلفية جنب الساعة)،
-    نظهر نافذتها ونرجع True عشان النسخة دي تقفل على طول."""
-    try:
-        import urllib.request
-        # نفس الهيدر الخاص بتاع الإضافة — المستمع ما بيقبلش طلبات من غيره
-        headers = {"X-MiniIDM-Client": "extension"}
-        req = urllib.request.Request("http://127.0.0.1:8765/ping",
-                                     headers=headers)
-        with urllib.request.urlopen(req, timeout=1) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        if data.get("ok") and data.get("app") == "Mini IDM":
-            try:
+def _already_running(username=None, ping_fn=None, show_fn=None):
+    """لو نسخة تانية من البرنامج شغالة في نفس حساب ويندوز (في الخلفية
+    جنب الساعة)، نظهر نافذتها ونرجع True عشان النسخة دي تقفل.
+
+    بنفحص كل المنافذ 8765-8779، وبنعتبر النسخة "بتاعتنا" بس لو اسم
+    مستخدمها نفس اسم مستخدمنا. نسخة شغالة في حساب ويندوز تاني على
+    نفس الجهاز مش بتاعتنا: بنتجاهلها ونبدأ عادي على منفذ بديل، فكل
+    حساب يبقى له نسخته المستقلة. نسخة قديمة ما بتعرّفش نفسها باسم
+    مستخدم ما بتتحسبش بتاعتنا برضه (ما نقدرش نتأكد إنها نفس الحساب)."""
+    if username is None:
+        username = _current_username()
+    if ping_fn is None:
+        ping_fn = _ping_instance
+    for port in range(EXTENSION_PORT_MIN, EXTENSION_PORT_MAX + 1):
+        data = ping_fn(port)
+        if not data:
+            continue
+        other = str(data.get("username") or "")
+        if other.casefold() != str(username or "").casefold():
+            continue  # نسخة حساب تاني — سيبها في حالها
+        # نسختنا إحنا: اظهر نافذتها بدل ما نفتح نسخة جديدة
+        try:
+            if show_fn is not None:
+                show_fn(port)
+            else:
+                import urllib.request
                 req = urllib.request.Request(
-                    "http://127.0.0.1:8765/show", data=b"",
-                    headers=headers, method="POST")
+                    f"http://127.0.0.1:{port}/show", data=b"",
+                    headers={"X-MiniIDM-Client": "extension"},
+                    method="POST")
                 urllib.request.urlopen(req, timeout=1).read()
-            except Exception:
-                pass
-            return True
-    except Exception:
-        pass
+        except Exception:
+            pass
+        return True
     return False
 
 

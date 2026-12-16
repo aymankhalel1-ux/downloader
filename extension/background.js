@@ -12,7 +12,12 @@
 //   لما اسم الملف أو نوعه يتحدد، وبنوقف تحميل المتصفح فوراً على ما نتأكد
 //   إن البرنامج شغال عشان الملفات الصغيرة ما تخلصش قبل الاعتراض.
 (function () {
-  const API = "http://127.0.0.1:8765";
+  // البرنامج بيشتغل عادة على منفذ 8765، ولو مشغول (نسخة تانية شغالة
+  // في حساب ويندوز تاني على نفس الجهاز) بياخد أول منفذ فاضي لحد 8779.
+  // الإضافة بتحفظ المنفذ اللي وصلت له، ولو ما ردش بتدور في النطاق كله.
+  const PORT_MIN = 8765;
+  const PORT_MAX = 8779;
+  const STORAGE_KEY = "miniIdmPort";
   // الهيدر الخاص اللي البرنامج بيطلبه في كل طلب (من الإصدار 1.6):
   // صفحات الويب ما تقدرش تبعته، فمفيش موقع يقدر يكلم البرنامج.
   const CLIENT_HEADERS = { "X-MiniIDM-Client": "extension" };
@@ -69,26 +74,143 @@
     return false;
   }
 
-  async function appRunning() {
+  // ---------- تحديد منفذ البرنامج ----------
+  // كل حساب ويندوز له نسخته المستقلة على منفذ مختلف. الإضافة بتجرّب
+  // المنفذ المحفوظ الأول، ولو ما ردش بتمسح النطاق 8765-8779 وتختار
+  // أول نسخة تلاقيها (أو المحفوظة لو موجودة) وتحفظ اختيارها. لو
+  // التحميلات راحت لحساب غلط، المستخدم يصحح المنفذ من نافذة الإضافة.
+  let resolvedPort = null;
+  let resolvedInfo = null; // {port, username}
+  let resolving = null;
+
+  async function storageGet() {
     try {
-      const res = await fetch(API + "/ping",
-        { headers: CLIENT_HEADERS, signal: AbortSignal.timeout(2000) });
-      const data = await res.json();
-      return !!data.ok;
+      const data = await chrome.storage.local.get(STORAGE_KEY);
+      const port = data && data[STORAGE_KEY];
+      return Number.isInteger(port) && port >= PORT_MIN && port <= PORT_MAX
+        ? port : null;
     } catch (e) {
-      return false;
+      return null;
     }
+  }
+
+  async function storageSet(port) {
+    try { await chrome.storage.local.set({ [STORAGE_KEY]: port }); }
+    catch (e) {}
+  }
+
+  async function pingPort(port) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/ping`,
+        { headers: CLIENT_HEADERS, signal: AbortSignal.timeout(600) });
+      const data = await res.json();
+      if (data && data.ok && data.app === "Mini IDM") {
+        return { port, username: data.username || "" };
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  async function resolvePort() {
+    if (resolving) return resolving;
+    resolving = (async () => {
+      if (resolvedPort) {
+        const info = await pingPort(resolvedPort);
+        if (info) { resolvedInfo = info; return resolvedPort; }
+        resolvedPort = null;
+        resolvedInfo = null;
+      }
+      const stored = await storageGet();
+      if (stored) {
+        const info = await pingPort(stored);
+        if (info) {
+          resolvedPort = stored;
+          resolvedInfo = info;
+          return stored;
+        }
+      }
+      const ports = [];
+      for (let p = PORT_MIN; p <= PORT_MAX; p++) ports.push(p);
+      const found = (await Promise.all(ports.map(pingPort))).filter(Boolean);
+      if (!found.length) return null;
+      const chosen = found.find((i) => i.port === stored) || found[0];
+      resolvedPort = chosen.port;
+      resolvedInfo = chosen;
+      await storageSet(chosen.port);
+      return chosen.port;
+    })();
+    try {
+      return await resolving;
+    } finally {
+      resolving = null;
+    }
+  }
+
+  async function apiFetch(path, options) {
+    const doFetch = (port) => fetch(`http://127.0.0.1:${port}${path}`, {
+      ...options,
+      headers: { ...CLIENT_HEADERS, ...(options.headers || {}) },
+    });
+    let port = await resolvePort();
+    if (!port) return null;
+    try {
+      return await doFetch(port);
+    } catch (e) {
+      // البرنامج قفل أو انتقل لمنفذ تاني — دور من جديد وحاول مرة كمان
+      resolvedPort = null;
+      resolvedInfo = null;
+      port = await resolvePort();
+      if (!port) return null;
+      try {
+        return await doFetch(port);
+      } catch (e2) {
+        return null;
+      }
+    }
+  }
+
+  async function appRunning() {
+    return (await resolvePort()) !== null;
+  }
+
+  async function appStatus() {
+    const port = await resolvePort();
+    return {
+      ok: port !== null,
+      port,
+      username: resolvedInfo ? resolvedInfo.username : "",
+    };
+  }
+
+  async function setManualPort(port) {
+    port = Number(port);
+    if (!Number.isInteger(port) || port < PORT_MIN || port > PORT_MAX) {
+      return { ok: false, port: null, username: "",
+               message: `المنفذ لازم يكون رقم بين ${PORT_MIN} و${PORT_MAX}` };
+    }
+    await storageSet(port);
+    resolvedPort = null;
+    resolvedInfo = null;
+    const info = await pingPort(port);
+    if (info) {
+      resolvedPort = port;
+      resolvedInfo = info;
+      return { ok: true, port, username: info.username };
+    }
+    return { ok: false, port, username: "",
+             message: "اتحفظ المنفذ، بس البرنامج مش بيرد عليه دلوقتي" };
   }
 
   async function forwardToApp(url) {
     // دايماً /open: البرنامج يتفتح قدامك والرابط يتحط في الخانة، وتدوس
     // "بدء التحميل" بنفسك — زي اليوتيوب بالظبط (ملف مباشر أو فيديو).
     try {
-      const res = await fetch(API + "/open", {
+      const res = await apiFetch("/open", {
         method: "POST",
-        headers: { ...CLIENT_HEADERS, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url }),
       });
+      if (!res) return false;
       const data = await res.json();
       return !!data.ok;
     } catch (e) {
@@ -101,12 +223,13 @@
   // بيبعت رسالة هنا وإحنا اللي بنكلم البرنامج من سياق الإضافة.
   async function callApp(path, url) {
     try {
-      const res = await fetch(API + path, {
+      const res = await apiFetch(path, {
         method: "POST",
-        headers: { ...CLIENT_HEADERS, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: url || "" }),
         signal: AbortSignal.timeout(4000),
       });
+      if (!res) return null;
       return await res.json();
     } catch (e) {
       return null; // البرنامج مقفول أو ما ردش
@@ -122,6 +245,14 @@
     if (message.type === "mini-idm-add" || message.type === "mini-idm-open") {
       const path = message.type === "mini-idm-add" ? "/add" : "/open";
       callApp(path, message.url).then((data) => sendResponse(data));
+      return true;
+    }
+    if (message.type === "mini-idm-status") {
+      appStatus().then((status) => sendResponse(status));
+      return true;
+    }
+    if (message.type === "mini-idm-set-port") {
+      setManualPort(message.port).then((status) => sendResponse(status));
       return true;
     }
   });

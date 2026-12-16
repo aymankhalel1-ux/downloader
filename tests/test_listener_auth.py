@@ -44,6 +44,11 @@ def run_tests(root):
         status == 200 and data.get("ok") and data.get("app") == "Mini IDM",
     )
     check.check(
+        "GET /ping identifies instance (username + port)",
+        data.get("username") == dl._current_username()
+        and data.get("port") == 8765,
+    )
+    check.check(
         "GET /ping header + web origin -> 403",
         call("GET", "/ping", {**HDR, **WEB})[0] == 403,
     )

@@ -5,11 +5,15 @@
 <style>
   body { width: 260px; margin: 0; padding: 14px; font-family: sans-serif; direction: rtl; }
   h1 { font-size: 16px; margin: 0 0 8px; }
-  #status { font-size: 13px; margin: 0 0 12px; }
+  #status { font-size: 13px; margin: 0 0 12px; line-height: 1.6; }
   #dl { width: 100%; padding: 10px; font-size: 14px; cursor: pointer;
         background: #1a73e8; color: #fff; border: 0; border-radius: 6px; }
   #result { font-size: 13px; min-height: 18px; margin: 10px 0 0; }
   .note { font-size: 12px; color: #555; margin: 10px 0 0; line-height: 1.6; }
+  .port-row { display: flex; gap: 6px; align-items: center; margin: 12px 0 0; }
+  .port-row label { font-size: 12px; color: #555; white-space: nowrap; }
+  #port { width: 70px; padding: 5px; font-size: 13px; direction: ltr; text-align: center; }
+  #save-port { padding: 5px 10px; font-size: 13px; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -17,6 +21,12 @@
   <p id="status">جارٍ الفحص...</p>
   <button id="dl">⬇ تحميل الصفحة دي</button>
   <p id="result"></p>
+  <div class="port-row">
+    <label for="port">منفذ البرنامج:</label>
+    <input id="port" type="number" min="8765" max="8779" placeholder="8765">
+    <button id="save-port">حفظ</button>
+  </div>
+  <p class="note">لو عندك حسابين ويندوز والتحميلات راحت لحساب غلط، اكتب هنا رقم المنفذ اللي ظاهر في «عن البرنامج» جوه Mini IDM في حسابك، ودوس حفظ.</p>
   <p class="note">لو الفيديو محمي أو الموقع مش مدعوم، التحميل ممكن يفشل — جرّب يوتيوب أو رابط ملف مباشر.</p>
   <script src="popup.js"></script>
 </body>
