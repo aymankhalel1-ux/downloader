@@ -452,12 +452,12 @@ class DownloadManagerApp:
                    command=self._show_batch_dialog).pack(side="left")
 
         # قائمة التحميلات
-        queue_frame = ttk.LabelFrame(self.root, text="قائمة التحميلات", padding=5)
+        queue_frame = ttk.LabelFrame(self.root, text="", padding=5)
         queue_frame.pack(fill="both", expand=True, padx=12, pady=(2, 3))
 
         # زر تصغير/تكبير القائمة
         self.queue_visible = True
-        self.queue_toggle_btn = ttk.Button(queue_frame, text="🔽 تصغير القائمة",
+        self.queue_toggle_btn = ttk.Button(queue_frame, text="🔽 قائمة التحميلات",
                                            command=self.toggle_queue)
         self.queue_toggle_btn.pack(anchor="w")
 
@@ -1428,13 +1428,13 @@ class DownloadManagerApp:
         لو النافذة مكسّمة (maximized) مابنغيّرش حجمها عشان نحافظ على حالتها."""
         if self.queue_visible:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
+            self.queue_toggle_btn.config(text="🔼 قائمة التحميلات")
             self.queue_visible = False
             if self.root.state() != "zoomed":
                 self.root.geometry("760x400")
         else:
             self.queue_tree.pack(fill="both", expand=True)
-            self.queue_toggle_btn.config(text="🔽 تصغير القائمة")
+            self.queue_toggle_btn.config(text="🔽 قائمة التحميلات")
             self.queue_visible = True
             if self.root.state() != "zoomed":
                 self.root.geometry("760x680")
@@ -2023,7 +2023,7 @@ class DownloadManagerApp:
                 pass
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text="🔼 تكبير القائمة")
+            self.queue_toggle_btn.config(text="🔼 قائمة التحميلات")
             self.queue_visible = False
         if saved.get("zoomed"):
             try:
