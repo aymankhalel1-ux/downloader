@@ -34,6 +34,9 @@ xvfb-run -a python3 tests/test_cookies_proxy.py
 
 # التحميل المباشر متعدد الأجزاء والاستئناف من حالة الأجزاء
 xvfb-run -a python3 tests/test_segmentation.py
+
+# فك الضغط التلقائي بعد التحميل: zip وtar، ترقيم المجلدات، ورفض المسارات غير الآمنة
+xvfb-run -a python3 tests/test_auto_extract.py
 ```
 
 على ويندوز استبدل `xvfb-run -a python3` بـ `py`، مثال:

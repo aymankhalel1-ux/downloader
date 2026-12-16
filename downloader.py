@@ -5,10 +5,12 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import tkinter as tk
 import urllib.parse
+import zipfile
 from datetime import datetime, timedelta
 from tkinter import ttk, filedialog, messagebox
 from concurrent.futures import ThreadPoolExecutor
@@ -153,6 +155,11 @@ class DownloadManagerApp:
         self._rate_limiter = _TokenBucket()
         # تصنيف تلقائي في مجلدات تحت مسار الحفظ (مضغوط/برامج/فيديو...)
         self._categorize = True
+        # فك ضغط الملفات المضغوطة تلقائياً بعد اكتمال تحميلها
+        self._auto_extract = True
+        # عدد عمليات فك الضغط الشغالة دلوقتي — إطفاء الجهاز بيستناها
+        self._extracting = 0
+        self._extract_lock = threading.Lock()
         # جدولة بدء التحميلات: وقت البدء (None = مفيش جدولة) — طول ما
         # الجدولة مفعّلة ووقتها لسه ما جاش، المهام المنتظرة ما بتبدأش
         self._schedule_at = None
@@ -340,7 +347,14 @@ class DownloadManagerApp:
         self.cancel_shutdown_btn = ttk.Button(
             shutdown_frame, text="إلغاء الإطفاء", state="disabled",
             command=self._cancel_shutdown_countdown)
-        self.cancel_shutdown_btn.pack(side="left")
+        self.cancel_shutdown_btn.pack(side="left", padx=(0, 15))
+        # فك الضغط التلقائي: الملف المضغوط يتفك لوحده بعد ما ينزل
+        self.auto_extract_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            shutdown_frame,
+            text="فك الضغط التلقائي بعد التحميل",
+            variable=self.auto_extract_var,
+            command=self._on_auto_extract_changed).pack(side="left")
 
         # كوكيز المتصفح (للمواقع اللي محتاجة تسجيل دخول) + بروكسي اختياري
         network_frame = ttk.Frame(self.root, padding=(12, 2))
@@ -633,6 +647,192 @@ class DownloadManagerApp:
         except Exception:
             return self.save_path
         return folder
+
+    # --- فك الضغط التلقائي بعد التحميل ---
+    # الامتدادات اللي البرنامج يعرف يفكها: zip وtar بأنواعه من مكتبات
+    # بايثون نفسها، وrar و7z ببرنامج 7-Zip لو متثبت على الجهاز
+    _ARCHIVE_COMPOUND_EXTS = (".tar.gz", ".tar.bz2", ".tar.xz")
+    _ARCHIVE_EXTS = (".zip", ".tar", ".tgz", ".tbz2", ".txz",
+                     ".rar", ".7z")
+
+    @classmethod
+    def _archive_kind(cls, filepath):
+        """نوع الملف المضغوط من اسمه: zip / tar / sevenzip / None."""
+        name = os.path.basename(filepath).lower()
+        if name.endswith(".part"):
+            return None
+        if name.endswith(cls._ARCHIVE_COMPOUND_EXTS):
+            return "tar"
+        if name.endswith(".zip"):
+            return "zip"
+        if name.endswith((".tar", ".tgz", ".tbz2", ".txz")):
+            return "tar"
+        if name.endswith((".rar", ".7z")):
+            return "sevenzip"
+        return None
+
+    @classmethod
+    def _archive_stem(cls, filepath):
+        """اسم الملف من غير امتداد الضغط (حتى المركّب زي .tar.gz)."""
+        name = os.path.basename(filepath)
+        lower = name.lower()
+        for ext in cls._ARCHIVE_COMPOUND_EXTS:
+            if lower.endswith(ext):
+                return name[:-len(ext)]
+        return os.path.splitext(name)[0]
+
+    @staticmethod
+    def _find_7zip():
+        """يلاقي برنامج 7-Zip: من النظام أولاً، وعلى ويندوز من مجلدات
+        التثبيت المعتادة كمان. يرجع المسار أو None."""
+        for exe in ("7z", "7za", "7z.exe"):
+            found = shutil.which(exe)
+            if found:
+                return found
+        if os.name == "nt":
+            for base in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                         os.environ.get("ProgramFiles(x86)",
+                                        r"C:\Program Files (x86)")):
+                cand = os.path.join(base, "7-Zip", "7z.exe")
+                if os.path.isfile(cand):
+                    return cand
+        return None
+
+    @staticmethod
+    def _safe_member_path(target_dir, member_name):
+        """المسار الكامل لعنصر جوه الأرشيف لو آمن، أو None لو بيحاول
+        يطلع برّه مجلد الفك (مسار مطلق أو .. أو حرف سواقة)."""
+        name = member_name.replace("\\", "/")
+        if not name or name.startswith("/") or re.match(r"^[a-zA-Z]:", name):
+            return None
+        dest = os.path.normpath(os.path.join(target_dir, name))
+        root = os.path.normpath(target_dir)
+        if dest != root and not dest.startswith(root + os.sep):
+            return None
+        return dest
+
+    def _extract_zip(self, archive, target_dir):
+        with zipfile.ZipFile(archive) as zf:
+            for info in zf.infolist():
+                dest = self._safe_member_path(target_dir, info.filename)
+                if dest is None:
+                    raise ValueError("فيه مسار غير آمن جوه الملف المضغوط")
+                # روابط رمزية جوه zip: نتجاهلها عشان ما تشاورش برّه
+                if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                    continue
+                if info.is_dir():
+                    os.makedirs(dest, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with zf.open(info) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out)
+
+    def _extract_tar(self, archive, target_dir):
+        with tarfile.open(archive, "r:*") as tf:
+            for member in tf.getmembers():
+                dest = self._safe_member_path(target_dir, member.name)
+                if dest is None:
+                    raise ValueError("فيه مسار غير آمن جوه الملف المضغوط")
+                if member.isdir():
+                    os.makedirs(dest, exist_ok=True)
+                    continue
+                # ملفات عادية بس — الروابط والأجهزة تتجاهل للأمان
+                if not member.isfile():
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                src = tf.extractfile(member)
+                if src is None:
+                    continue
+                with src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out)
+
+    def _extract_with_7zip(self, archive, target_dir, seven_zip):
+        result = subprocess.run(
+            [seven_zip, "x", "-y", "-o" + target_dir, archive],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=3600)
+        if result.returncode != 0:
+            raise RuntimeError("7-Zip ما قدرش يفك الملف")
+
+    def _extract_archive(self, archive):
+        """يفك ملف مضغوط في مجلد باسمه جنبه. يرجع (نجح؟، رسالة عربية).
+        ما بيمسحش الأرشيف الأصلي أبداً، وما بيكتبش فوق ملفات موجودة:
+        لو مجلد الفك موجود ومش فاضي بيستخدم اسم مرقّم."""
+        name = os.path.basename(archive)
+        kind = self._archive_kind(archive)
+        if kind is None:
+            return False, f"تخطينا فك ضغط {name}: نوع مش مدعوم"
+        seven_zip = None
+        if kind == "sevenzip":
+            seven_zip = self._find_7zip()
+            if not seven_zip:
+                return False, (f"اكتمل التحميل ✅ — تخطينا فك ضغط {name}: "
+                               "برنامج 7-Zip مش متثبت على الجهاز")
+        parent = os.path.dirname(os.path.abspath(archive))
+        stem = self._archive_stem(archive) or "مفكوك"
+        target = os.path.join(parent, stem)
+        counter = 1
+        while os.path.exists(target) and (
+                not os.path.isdir(target) or os.listdir(target)):
+            target = os.path.join(parent, f"{stem} ({counter})")
+            counter += 1
+        try:
+            os.makedirs(target, exist_ok=True)
+            if kind == "zip":
+                self._extract_zip(archive, target)
+            elif kind == "tar":
+                self._extract_tar(archive, target)
+            else:
+                self._extract_with_7zip(archive, target, seven_zip)
+        except Exception as e:
+            # ملف تالف أو محمي بكلمة سر أو مسار غير آمن: التحميل نفسه
+            # ناجح، الفك بس اللي ما تمش والأرشيف يفضل زي ما هو
+            reason = str(e)[:80] or "سبب غير معروف"
+            if "password" in reason.lower() or "encrypted" in reason.lower():
+                reason = "الملف محمي بكلمة سر"
+            return False, (f"اكتمل التحميل ✅ — ما قدرناش نفك ضغط {name} "
+                           f"({reason})، الملف المضغوط زي ما هو")
+        return True, f"تم فك ضغط {name} في مجلد «{os.path.basename(target)}» ✅"
+
+    def _maybe_auto_extract(self, job):
+        """بعد اكتمال تحميل: لو الفك التلقائي شغال والملف مضغوط،
+        يفكه في خيط خلفي. العدّاد بيزيد فوراً (قبل الخيط) عشان
+        إطفاء الجهاز يستنى الفك يخلص."""
+        if not self._auto_extract or job.get("removed"):
+            return
+        filepath = job.get("filepath") or ""
+        if not filepath or not os.path.isfile(filepath):
+            return
+        if self._archive_kind(filepath) is None:
+            return
+        with self._extract_lock:
+            self._extracting += 1
+        threading.Thread(target=self._auto_extract_worker,
+                         args=(job, filepath), daemon=True).start()
+
+    def _auto_extract_worker(self, job, filepath):
+        try:
+            job["status_text"] = "اكتمل ✅ — جاري فك الضغط..."
+            try:
+                self._refresh_queue_ui()
+            except Exception:
+                pass
+            ok, message = self._extract_archive(filepath)
+            if not job.get("removed"):
+                job["status_text"] = ("اكتمل ✅ — تم فك الضغط" if ok
+                                      else "اكتمل ✅")
+                try:
+                    self.update_status(message, 100)
+                    self._refresh_queue_ui()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        finally:
+            with self._extract_lock:
+                self._extracting = max(0, self._extracting - 1)
+            # لو إطفاء الجهاز كان مستني الفك، دلوقتي يقدر يبدأ عدّه
+            self._maybe_shutdown()
 
     def _head_info(self, url):
         """يجيب معلومات الملف من السيرفر من غير ما ينزّله: HEAD الأول، ولو
@@ -1083,6 +1283,8 @@ class DownloadManagerApp:
             # تحميل اكتمل — لو إطفاء الجهاز مفعّل، ده اللي بيجهّزه
             self._shutdown_armed_done = True
             self.update_status(f"اكتمل: {job['title']}", 100)
+            # لو الملف مضغوط والفك التلقائي شغال، يتفك في الخلفية
+            self._maybe_auto_extract(job)
         except _Paused:
             if job["removed"]:
                 return
@@ -1238,6 +1440,13 @@ class DownloadManagerApp:
         self.update_status(
             "التصنيف التلقائي في مجلدات: شغال ✅" if self._categorize
             else "التصنيف التلقائي: مقفول — كل حاجة في مسار الحفظ", 0)
+
+    def _on_auto_extract_changed(self):
+        self._auto_extract = bool(self.auto_extract_var.get())
+        self._save_window_state()
+        self.update_status(
+            "فك الضغط التلقائي بعد التحميل: شغال ✅" if self._auto_extract
+            else "فك الضغط التلقائي: مقفول — الملفات المضغوطة هتفضل زي ما هي", 0)
 
     # --- كوكيز المتصفح والبروكسي ---
     COOKIES_CHOICES = {"بدون": "", "Chrome": "chrome", "Brave": "brave",
@@ -1425,6 +1634,10 @@ class DownloadManagerApp:
             return
         if self._shutdown_after_id is not None:
             return
+        # فك ضغط شغال؟ نستنى يخلص الأول — آخر خطوة منه بتنادي هنا تاني
+        with self._extract_lock:
+            if self._extracting > 0:
+                return
         with self._queue_lock:
             jobs = [j for j in self.jobs if not j["removed"]]
         if not any(j["status"] == "done" for j in jobs):
@@ -1612,6 +1825,7 @@ class DownloadManagerApp:
                 concurrent=self._concurrent_value,
                 speed_limit_mbps=self._speed_limit_mbps,
                 categorize=self._categorize,
+                auto_extract=self._auto_extract,
                 save_path=self.save_path,
             )
         except Exception:
@@ -1713,6 +1927,9 @@ class DownloadManagerApp:
         if isinstance(saved.get("categorize"), bool):
             self._categorize = saved["categorize"]
             self.categorize_var.set(self._categorize)
+        if isinstance(saved.get("auto_extract"), bool):
+            self._auto_extract = saved["auto_extract"]
+            self.auto_extract_var.set(self._auto_extract)
         if saved.get("cookies_browser") in self.COOKIES_CHOICES.values():
             self._cookies_browser = saved["cookies_browser"]
             for label, value in self.COOKIES_CHOICES.items():
