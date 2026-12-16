@@ -183,6 +183,8 @@ class DownloadManagerApp:
         self._build_ui()
         # استرجاع حالة النافذة والقايمة من آخر مرة (الحجم، التكبير، إخفاء القايمة)
         saved_state = self._apply_saved_state()
+        # مجلدات التصنيفات تبان من أول ما البرنامج يفتح (زي IDM)
+        self._ensure_category_folders()
         # استرجاع قائمة التحميلات من الجلسة اللي فاتت — اللي ما كملش
         # بيرجع متوقف مؤقتاً ومستني دوسة "متابعة"، مش بيبدأ لوحده
         self._restore_saved_jobs(saved_state.get("jobs"))
@@ -463,6 +465,7 @@ class DownloadManagerApp:
         if folder:
             self.save_path = folder
             self.path_label.config(text=self.save_path)
+            self._ensure_category_folders()
             self._save_window_state()
             self.update_status(f"مسار الحفظ: {folder}", 0)
 
@@ -604,6 +607,19 @@ class DownloadManagerApp:
         if ctype.startswith("application/") and ctype != "application/octet-stream":
             return "برامج"
         return "أخرى"
+
+    def _ensure_category_folders(self):
+        """ينشئ مجلدات التصنيفات كلها تحت مسار الحفظ من بدري، عشان
+        تبان موجودة زي IDM حتى قبل أول تحميل. بتتنادى عند فتح
+        البرنامج، وعند تفعيل التصنيف، وعند تغيير مسار الحفظ."""
+        if not self._categorize:
+            return
+        for category in list(self.CATEGORY_EXTS) + ["أخرى"]:
+            try:
+                os.makedirs(os.path.join(self.save_path, category),
+                            exist_ok=True)
+            except Exception:
+                pass
 
     def _target_dir(self, filename="", content_type="", media_kind=None):
         """المجلد اللي الملف هينزل فيه: مسار الحفظ نفسه لو التصنيف مقفول،
@@ -1216,6 +1232,8 @@ class DownloadManagerApp:
 
     def _on_categorize_changed(self):
         self._categorize = bool(self.categorize_var.get())
+        if self._categorize:
+            self._ensure_category_folders()
         self._save_window_state()
         self.update_status(
             "التصنيف التلقائي في مجلدات: شغال ✅" if self._categorize
