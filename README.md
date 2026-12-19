@@ -63,7 +63,7 @@
 ## التشغيل من المصدر / لينكس
 
 - يحتاج Python، ثم: `pip install requests yt-dlp` وتثبيت ffmpeg.
-- على لينكس يوجد سكربت `build.sh` لبناء ملف تنفيذي واحد.
+- على لينكس: شغّل `bash install-linux.sh` جوه مجلد المشروع — يثبّت الاحتياجات ويبني البرنامج ويعمل أيقونة Mini IDM في قائمة البرامج. أو `bash build.sh` لوحده لبناء ملف تنفيذي واحد (`dist/MiniIDM`).
 - لبناء نسخة ويندوز: شغّل `build.bat`، ولعمل ملف التثبيت افتح `installer.iss` في Inno Setup 6 ودوس Compile.
 
 ---
