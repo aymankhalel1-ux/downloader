@@ -36,6 +36,433 @@ except Exception:
 EXTENSION_PORT_MIN = 8765
 EXTENSION_PORT_MAX = 8779
 
+# ================= اللغة / Language =================
+# العربية هي الافتراضية، والإنجليزية اختيار من قائمة «الملف» ← «اللغة».
+# كل نص بيظهر للمستخدم بيعدي على _tr() بمفتاح من الجدول ده، فتبديل
+# اللغة بيغيّر الواجهة والرسائل فوراً من غير إعادة تشغيل. أسماء
+# مجلدات التصنيف على القرص بتفضل عربية دايماً (مضغوط/برامج/فيديو...)
+# عشان المجلدات الموجودة ما تتسماش من جديد.
+_LANG = "ar"
+_LANGUAGES = ("ar", "en")
+
+_STRINGS = {
+    "window_title": {"ar": "مدير التحميلات - Mini IDM",
+                     "en": "Mini IDM - Download Manager"},
+    "speed_mb": {"ar": "{value} ميجا/ث", "en": "{value} MB/s"},
+    "speed_kb": {"ar": "{value} كيلو/ث", "en": "{value} KB/s"},
+    "progress_of": {"ar": "{done} من {total} ميجا",
+                    "en": "{done} of {total} MB"},
+    "progress_downloaded": {"ar": "نزل {done} ميجا",
+                            "en": "downloaded {done} MB"},
+    "progress_speed": {"ar": "السرعة {speed}", "en": "Speed {speed}"},
+    "progress_eta": {"ar": "المتبقي حوالي {eta}",
+                     "en": "Remaining about {eta}"},
+    # القائمة والواجهة الرئيسية
+    "file_menu": {"ar": "الملف", "en": "File"},
+    "minimize_bg": {"ar": "تصغير (يفضل شغال في الخلفية)",
+                    "en": "Minimize (keep running in background)"},
+    "start_minimized": {"ar": "البدء مصغّراً جنب الساعة",
+                        "en": "Start minimized in the system tray"},
+    "speed_limit_menu": {"ar": "حد السرعة", "en": "Speed limit"},
+    "no_limit_menu": {"ar": "بلا حد", "en": "No limit"},
+    "language_menu": {"ar": "اللغة / Language", "en": "Language / اللغة"},
+    "exit_app": {"ar": "خروج نهائي", "en": "Exit"},
+    "language_changed": {"ar": "اللغة: العربية ✅",
+                         "en": "Language: English ✅"},
+    "url_frame": {"ar": "رابط التحميل (فيديو أو ملف مباشر)",
+                  "en": "Download link (video or direct file)"},
+    "fetch_qualities": {"ar": "جلب الجودات", "en": "Fetch qualities"},
+    "paste": {"ar": "📋 لصق", "en": "📋 Paste"},
+    "quality_label": {"ar": "الجودة (للفيديو):", "en": "Quality (video):"},
+    "quality_placeholder": {
+        "ar": "اختر الجودة بعد جلبها (أو اتركه للروابط المباشرة)",
+        "en": "Choose a quality after fetching (or leave for direct links)"},
+    "parts_label": {"ar": "عدد الأجزاء:", "en": "Parts:"},
+    "concurrent_label": {"ar": "تحميلات في نفس الوقت:",
+                         "en": "Simultaneous downloads:"},
+    "speed_limit_label": {"ar": "حد السرعة (ميجا/ث):",
+                          "en": "Speed limit (MB/s):"},
+    "no_limit": {"ar": "بدون حد", "en": "No limit"},
+    "categorize": {"ar": "تصنيف تلقائي في مجلدات",
+                   "en": "Auto-sort into folders"},
+    "shutdown_after": {"ar": "إطفاء الجهاز بعد انتهاء التحميلات",
+                       "en": "Shut down PC after downloads finish"},
+    "cancel_shutdown": {"ar": "إلغاء الإطفاء", "en": "Cancel shutdown"},
+    "auto_extract": {"ar": "فك الضغط التلقائي بعد التحميل",
+                     "en": "Auto-extract archives after download"},
+    "cookies_label": {"ar": "كوكيز المتصفح:", "en": "Browser cookies:"},
+    "none": {"ar": "بدون", "en": "None"},
+    "proxy_label": {"ar": "البروكسي:", "en": "Proxy:"},
+    "apply_proxy": {"ar": "تطبيق البروكسي", "en": "Apply proxy"},
+    "save_path_label": {"ar": "مسار الحفظ:", "en": "Save folder:"},
+    "change_path": {"ar": "تغيير المسار", "en": "Change folder"},
+    "open_folder": {"ar": "📂 فتح المجلد", "en": "📂 Open folder"},
+    "download_status_frame": {"ar": "حالة التحميل", "en": "Download status"},
+    "ready": {"ar": "جاهز للتحميل", "en": "Ready to download"},
+    "start_download": {"ar": "⬇ بدء التحميل", "en": "⬇ Start download"},
+    "pause": {"ar": "⏸ إيقاف مؤقت", "en": "⏸ Pause"},
+    "resume": {"ar": "▶ متابعة", "en": "▶ Resume"},
+    "retry": {"ar": "🔄 إعادة المحاولة", "en": "🔄 Retry"},
+    "delete": {"ar": "🗑 حذف", "en": "🗑 Delete"},
+    "clear_done": {"ar": "🧹 مسح المكتمل", "en": "🧹 Clear finished"},
+    "batch_links": {"ar": "📋 روابط متعددة", "en": "📋 Multiple links"},
+    "downloads_list": {"ar": "🔽 قائمة التحميلات", "en": "🔽 Downloads list"},
+    "downloads_list_up": {"ar": "🔼 قائمة التحميلات",
+                          "en": "🔼 Downloads list"},
+    "col_name": {"ar": "الرابط / الاسم", "en": "Link / Name"},
+    "col_status": {"ar": "الحالة", "en": "Status"},
+    "col_percent": {"ar": "النسبة", "en": "Progress"},
+    "autostart": {"ar": "🚀 تشغيل مع ويندوز (مستخبي جنب الساعة)",
+                  "en": "🚀 Start with Windows (hidden in tray)"},
+    "about_btn": {"ar": "ℹ️ عن البرنامج", "en": "ℹ️ About"},
+    "developer_line": {"ar": "المطوّر: أيمن خليل — aymankhalel@hotmail.com",
+                       "en": "Developer: Ayman Khalil — aymankhalel@hotmail.com"},
+    # عن البرنامج
+    "about_title": {"ar": "عن البرنامج", "en": "About"},
+    "about_intro": {
+        "ar": "Mini IDM — مدير التحميلات\nالإصدار 1.0\n\n"
+              "المطوّر: أيمن خليل\nالبريد الإلكتروني:\n"
+              "aymankhalel@hotmail.com\naymankhalel1@gmail.com\n\n",
+        "en": "Mini IDM — Download Manager\nVersion 1.0\n\n"
+              "Developer: Ayman Khalil\nEmail:\n"
+              "aymankhalel@hotmail.com\naymankhalel1@gmail.com\n\n"},
+    "about_ext_on": {
+        "ar": "إضافة المتصفح: شغالة ✅ (افتح أي فيديو ودوس زرار التحميل)\n"
+              "منفذ الاتصال بالإضافة: {port} — حساب ويندوز: {username}",
+        "en": "Browser extension: working ✅ (open any video and press "
+              "the download button)\nExtension connection port: {port} — "
+              "Windows account: {username}"},
+    "about_ext_off": {
+        "ar": "إضافة المتصفح: مش شغالة (كل المنافذ {min}-{max} مشغولة)",
+        "en": "Browser extension: not working (all ports {min}-{max} "
+              "are busy)"},
+    "about_tray": {
+        "ar": "\n\nقفل النافذة بيستخبى البرنامج جنب الساعة ويكمّل شغل "
+              "في الخلفية.\nالإغلاق الحقيقي: كليك يمين على الأيقونة "
+              "← إغلاق البرنامج.\nالبرنامج بيبدأ مصغّراً جنب الساعة — "
+              "تقدر تلغي ده من قائمة الملف.",
+        "en": "\n\nClosing the window hides the app in the system tray "
+              "and it keeps working in the background.\nTo exit for "
+              "real: right-click the tray icon → Exit app.\nThe app "
+              "starts minimized in the tray — you can turn that off "
+              "from the File menu."},
+    "unknown": {"ar": "غير معروف", "en": "unknown"},
+    # رسائل عامة
+    "notice": {"ar": "تنبيه", "en": "Notice"},
+    "error": {"ar": "خطأ", "en": "Error"},
+    "info": {"ar": "معلومة", "en": "Info"},
+    "save_path_status": {"ar": "مسار الحفظ: {folder}",
+                         "en": "Save folder: {folder}"},
+    "clipboard_empty": {"ar": "الحافظة فاضية أو مفيش نص منسوخ.",
+                        "en": "The clipboard is empty or has no copied text."},
+    "folder_missing": {"ar": "المجلد غير موجود:\n{folder}",
+                       "en": "Folder does not exist:\n{folder}"},
+    "open_folder_failed": {"ar": "تعذر فتح المجلد:\n{error}",
+                           "en": "Could not open the folder:\n{error}"},
+    # فك الضغط التلقائي
+    "unsafe_path": {"ar": "فيه مسار غير آمن جوه الملف المضغوط",
+                    "en": "Unsafe path inside the archive"},
+    "sevenzip_failed": {"ar": "7-Zip ما قدرش يفك الملف",
+                        "en": "7-Zip could not extract the file"},
+    "extract_unsupported": {"ar": "تخطينا فك ضغط {name}: نوع مش مدعوم",
+                            "en": "Skipped extracting {name}: unsupported type"},
+    "extract_no_7zip": {
+        "ar": "اكتمل التحميل ✅ — تخطينا فك ضغط {name}: "
+              "برنامج 7-Zip مش متثبت على الجهاز",
+        "en": "Download completed ✅ — skipped extracting {name}: "
+              "7-Zip is not installed on this PC"},
+    "extract_unknown_reason": {"ar": "سبب غير معروف",
+                               "en": "unknown reason"},
+    "extract_password": {"ar": "الملف محمي بكلمة سر",
+                         "en": "the file is password-protected"},
+    "extract_failed": {
+        "ar": "اكتمل التحميل ✅ — ما قدرناش نفك ضغط {name} "
+              "({reason})، الملف المضغوط زي ما هو",
+        "en": "Download completed ✅ — could not extract {name} "
+              "({reason}); the archive is unchanged"},
+    "extract_done_msg": {"ar": "تم فك ضغط {name} في مجلد «{folder}» ✅",
+                         "en": "Extracted {name} into folder “{folder}” ✅"},
+    "extracting_status": {"ar": "اكتمل ✅ — جاري فك الضغط...",
+                          "en": "Completed ✅ — extracting..."},
+    "extracted_status": {"ar": "اكتمل ✅ — تم فك الضغط",
+                         "en": "Completed ✅ — extracted"},
+    "completed_status": {"ar": "اكتمل ✅", "en": "Completed ✅"},
+    "extracted_stem": {"ar": "مفكوك", "en": "extracted"},
+    # إضافة المتصفح
+    "listener_rejected": {"ar": "طلب مرفوض — المستمع ده للإضافة بس",
+                          "en": "Request rejected — this listener is for "
+                                "the extension only"},
+    "post_only": {"ar": "العملية دي POST بس",
+                  "en": "This operation is POST only"},
+    "unknown_path": {"ar": "مسار غير معروف", "en": "Unknown path"},
+    "shown_msg": {"ar": "تم إظهار البرنامج", "en": "App shown"},
+    "alt_port_status": {
+        "ar": "الاتصال بالإضافة على منفذ بديل {port} "
+              "(حساب {username}) — الإضافة هتلاقيه لوحدها",
+        "en": "Extension connection on alternative port {port} "
+              "(account {username}) — the extension will find it"},
+    "invalid_link": {"ar": "رابط غير صالح", "en": "Invalid link"},
+    "already_queued": {"ar": "الرابط موجود في الطابور بالفعل",
+                       "en": "Link is already in the queue"},
+    "link_received": {"ar": "وصل رابط من المتصفح 🌐",
+                      "en": "Link received from browser 🌐"},
+    "added_queue_ok": {"ar": "تمت الإضافة إلى الطابور ✅",
+                       "en": "Added to queue ✅"},
+    "link_sent_choose": {
+        "ar": "تم إرسال الرابط إلى البرنامج — اختر الجودة ودوس بدء التحميل",
+        "en": "Link sent to the app — choose a quality and press "
+              "Start download"},
+    "link_received_press": {"ar": "وصل رابط من المتصفح — دوس بدء التحميل",
+                            "en": "Link received from browser — press "
+                                  "Start download"},
+    "fetching_qualities": {"ar": "جاري جلب الجودات المتاحة...",
+                           "en": "Fetching available qualities..."},
+    # الطابور وحالات التحميل
+    "auto_best": {"ar": "تلقائي (أفضل جودة)",
+                  "en": "Automatic (best quality)"},
+    "waiting": {"ar": "في الانتظار", "en": "Waiting"},
+    "downloading": {"ar": "جاري التحميل...", "en": "Downloading..."},
+    "completed_title": {"ar": "اكتمل ✅: {title}",
+                        "en": "Completed ✅: {title}"},
+    "paused_status": {"ar": "متوقف مؤقتاً ⏸", "en": "Paused ⏸"},
+    "paused_msg": {"ar": "تم الإيقاف المؤقت", "en": "Paused"},
+    "retrying": {"ar": "إعادة محاولة ({attempt}/{max})...",
+                 "en": "Retrying ({attempt}/{max})..."},
+    "failed_status": {"ar": "فشل ❌: {error}", "en": "Failed ❌: {error}"},
+    "failed_msg": {"ar": "فشل التحميل", "en": "Download failed"},
+    "shutdown_cancelled_new_job": {
+        "ar": "اتلغى إطفاء الجهاز عشان اتضاف تحميل جديد",
+        "en": "Shutdown cancelled because a new download was added"},
+    "more_active": {"ar": " — +{count} تحميلات تانية شغالة",
+                    "en": " — +{count} more downloads running"},
+    # الإعدادات
+    "parts_status": {"ar": "عدد أجزاء التحميل: {value}",
+                     "en": "Download parts: {value}"},
+    "concurrent_status": {
+        "ar": "تحميلات في نفس الوقت: {value} (بيتطبق على المهام الجديدة)",
+        "en": "Simultaneous downloads: {value} (applies to new tasks)"},
+    "speed_status": {"ar": "حد السرعة: {value} ميجا/ثانية",
+                     "en": "Speed limit: {value} MB/s"},
+    "speed_status_none": {"ar": "حد السرعة: بدون حد",
+                          "en": "Speed limit: none"},
+    "categorize_on": {"ar": "التصنيف التلقائي في مجلدات: شغال ✅",
+                      "en": "Auto-sort into folders: on ✅"},
+    "categorize_off": {"ar": "التصنيف التلقائي: مقفول — كل حاجة في مسار الحفظ",
+                       "en": "Auto-sort: off — everything goes to the "
+                             "save folder"},
+    "start_min_on": {
+        "ar": "البدء مصغّراً جنب الساعة: شغال ✅ — البرنامج هيفتح مستخبي "
+              "جنب الساعة",
+        "en": "Start minimized in tray: on ✅ — the app will open "
+              "hidden in the tray"},
+    "start_min_off": {
+        "ar": "البدء مصغّراً جنب الساعة: مقفول — النافذة هتظهر على "
+              "سطح المكتب عند الفتح",
+        "en": "Start minimized in tray: off — the window will show "
+              "on the desktop at launch"},
+    "auto_extract_on": {"ar": "فك الضغط التلقائي بعد التحميل: شغال ✅",
+                        "en": "Auto-extract after download: on ✅"},
+    "auto_extract_off": {
+        "ar": "فك الضغط التلقائي: مقفول — الملفات المضغوطة هتفضل زي ما هي",
+        "en": "Auto-extract: off — archives stay as they are"},
+    "cookies_status": {
+        "ar": "كوكيز المتصفح: {label} ✅ — للمواقع اللي محتاجة تسجيل دخول. "
+              "لو فشل جلب الجودات اقفل المتصفح وجرّب تاني",
+        "en": "Browser cookies: {label} ✅ — for sites that need "
+              "sign-in. If fetching qualities fails, close the browser "
+              "and try again"},
+    "cookies_none": {"ar": "كوكيز المتصفح: بدون",
+                     "en": "Browser cookies: none"},
+    "proxy_invalid_msg": {
+        "ar": "صيغة البروكسي غلط.\nاكتبه زي: http://127.0.0.1:8080\n"
+              "أو: socks5://127.0.0.1:1080\n"
+              "أو سيب الخانة فاضية لو مش عايز بروكسي.",
+        "en": "Invalid proxy format.\nWrite it like: "
+              "http://127.0.0.1:8080\nor: socks5://127.0.0.1:1080\n"
+              "or leave the field empty for no proxy."},
+    "proxy_invalid_status": {"ar": "صيغة البروكسي غلط — ما اتطبقش",
+                             "en": "Invalid proxy format — not applied"},
+    "proxy_status": {"ar": "البروكسي: {value} ✅", "en": "Proxy: {value} ✅"},
+    "proxy_none": {"ar": "البروكسي: بدون", "en": "Proxy: none"},
+    "cookies_failed": {
+        "ar": "تعذر استخدام كوكيز المتصفح (اقفله وجرّب تاني) "
+              "— كملنا من غيرها",
+        "en": "Could not use browser cookies (close it and try again) "
+              "— continued without them"},
+    # إطفاء الجهاز
+    "shutdown_on": {
+        "ar": "إطفاء الجهاز بعد انتهاء التحميلات: مفعّل ✅ "
+              "(هيظهر عدّ تنازلي 60 ثانية تقدر تلغيه)",
+        "en": "Shut down after downloads finish: on ✅ "
+              "(a 60-second countdown will appear; you can cancel it)"},
+    "shutdown_off": {"ar": "إطفاء الجهاز بعد انتهاء التحميلات: مقفول",
+                     "en": "Shut down after downloads finish: off"},
+    "shutdown_countdown": {
+        "ar": "اكتملت التحميلات ✅ — هيتم إطفاء الجهاز بعد "
+              "{seconds} ثانية (دوس «إلغاء الإطفاء» لو عايز توقفه)",
+        "en": "Downloads completed ✅ — the PC will shut down in "
+              "{seconds} seconds (press “Cancel shutdown” to stop it)"},
+    "shutdown_cancelled": {"ar": "اتلغى إطفاء الجهاز ✅",
+                           "en": "Shutdown cancelled ✅"},
+    "shutdown_comment": {"ar": "Mini IDM: اكتملت التحميلات",
+                         "en": "Mini IDM: downloads completed"},
+    "shutting_down": {"ar": "جاري إطفاء الجهاز...", "en": "Shutting down..."},
+    "shutdown_failed": {"ar": "معرفتش أطفي الجهاز: {error}",
+                        "en": "Could not shut down: {error}"},
+    # روابط متعددة
+    "batch_added": {"ar": "اتضاف {added} رابط للطابور",
+                    "en": "Added {added} links to the queue"},
+    "batch_skipped": {"ar": "واتخطى {skipped} (مكرر أو موجود أصلاً)",
+                      "en": "skipped {skipped} (duplicate or already queued)"},
+    "batch_best": {"ar": "الفيديوهات هتنزل بأفضل جودة تلقائياً",
+                   "en": "Videos will download in best quality automatically"},
+    "batch_title": {"ar": "روابط متعددة", "en": "Multiple links"},
+    "batch_label": {"ar": "الصق الروابط هنا (رابط في كل سطر):",
+                    "en": "Paste links here (one per line):"},
+    "batch_none": {"ar": "مفيش روابط صالحة في النص ده.",
+                   "en": "No valid links in this text."},
+    "batch_add_all": {"ar": "⬇ إضافة الكل", "en": "⬇ Add all"},
+    "cancel": {"ar": "إلغاء", "en": "Cancel"},
+    # استرجاع الجلسة
+    "restored_paused": {"ar": "متوقف مؤقتاً ⏸ — دوس متابعة عشان يكمل",
+                        "en": "Paused ⏸ — press Resume to continue"},
+    "restored_msg": {
+        "ar": "رجعنا {count} تحميل ما كملش من الجلسة اللي فاتت "
+              "— حدد التحميل ودوس ▶ متابعة عشان يكمل من مكان ما وقف",
+        "en": "Restored {count} unfinished downloads from the last "
+              "session — select one and press ▶ Resume to continue "
+              "where it stopped"},
+    # أيقونة الساعة والتشغيل مع ويندوز
+    "tray_open": {"ar": "فتح البرنامج", "en": "Open app"},
+    "tray_exit": {"ar": "إغلاق البرنامج", "en": "Exit app"},
+    "autostart_on": {"ar": "التشغيل مع ويندوز: شغال ✅",
+                     "en": "Start with Windows: on ✅"},
+    "autostart_off": {"ar": "التشغيل مع ويندوز: مقفول",
+                      "en": "Start with Windows: off"},
+    "autostart_failed": {"ar": "معرفتش أغيّر إعداد التشغيل مع ويندوز",
+                         "en": "Could not change the Start with Windows "
+                               "setting"},
+    # أزرار الطابور
+    "no_active_pause": {"ar": "مفيش تحميل شغال دلوقتي عشان يتوقف",
+                        "en": "No download is running to pause"},
+    "pausing": {"ar": "جاري إيقاف التحميل: {title}...",
+                "en": "Pausing download: {title}..."},
+    "not_downloading": {"ar": "التحميل ده مش شغال دلوقتي",
+                        "en": "This download is not running now"},
+    "no_paused": {"ar": "مفيش تحميل متوقف عشان يكمّل",
+                  "en": "No paused download to resume"},
+    "select_first_delete": {
+        "ar": "حدد التحميل من القايمة الأول وبعدين دوس حذف",
+        "en": "Select a download in the list first, then press Delete"},
+    "deleted_msg": {"ar": "تم حذف التحميل من القايمة",
+                    "en": "Download deleted from the list"},
+    "cleared_msg": {"ar": "تم مسح {count} من التحميلات المكتملة",
+                    "en": "Cleared {count} finished downloads"},
+    "nothing_clear": {"ar": "مفيش تحميلات مكتملة أو فاشلة عشان تتمسح",
+                      "en": "No finished or failed downloads to clear"},
+    # الجودات والأحجام
+    "size_unknown": {"ar": "الحجم غير معروف", "en": "Size unknown"},
+    "size_mb": {"ar": "حوالي {value} ميجا", "en": "about {value} MB"},
+    "size_kb": {"ar": "حوالي {value} كيلو", "en": "about {value} KB"},
+    "size_bytes": {"ar": "حوالي {value} بايت", "en": "about {value} bytes"},
+    "quality_video_label": {"ar": "فيديو - {height}p",
+                            "en": "Video - {height}p"},
+    "quality_audio_only": {"ar": "صوت فقط (أفضل جودة)",
+                           "en": "Audio only (best quality)"},
+    "enter_link_first": {"ar": "الرجاء إدخال الرابط أولاً.",
+                         "en": "Please enter the link first."},
+    "direct_link_info": {
+        "ar": "هذا رابط ملف مباشر، يمكنك الضغط على (بدء التحميل) مباشرة.",
+        "en": "This is a direct file link; you can press "
+              "(Start download) directly."},
+    "fetch_failed_status": {"ar": "فشل في جلب الجودات",
+                            "en": "Failed to fetch qualities"},
+    "fetch_failed_msg": {
+        "ar": "حدث خطأ أثناء جلب الجودات:\n"
+              "تعذر الوصول للفيديو أو الموقع غير مدعوم",
+        "en": "An error occurred while fetching qualities:\n"
+              "the video could not be reached or the site is unsupported"},
+    "fetched_qualities": {"ar": "تم جلب الجودات للفيديو: {title}...",
+                          "en": "Fetched qualities for: {title}..."},
+    "quality_dialog_title": {"ar": "اختر جودة التحميل",
+                             "en": "Choose download quality"},
+    "quality_dialog_head": {"ar": "الفيديو: {title}", "en": "Video: {title}"},
+    "quality_dialog_choose": {"ar": "اختر جودة التحميل:",
+                              "en": "Choose a download quality:"},
+    "quality_dialog_label": {"ar": "الجودة (مع الحجم التقريبي):",
+                             "en": "Quality (with approximate size):"},
+    "download_dialog_btn": {"ar": "⬇ تحميل", "en": "⬇ Download"},
+    "fetch_failed_best": {
+        "ar": "تعذر جلب الجودات — جاري التحميل بأفضل جودة",
+        "en": "Could not fetch qualities — downloading in best quality"},
+    "added_queue_label": {"ar": "تمت الإضافة إلى الطابور: {label}",
+                          "en": "Added to queue: {label}"},
+    "enter_download_link": {"ar": "الرجاء إدخال رابط التحميل.",
+                            "en": "Please enter a download link."},
+    "added_queue": {"ar": "تمت الإضافة إلى الطابور",
+                    "en": "Added to queue"},
+    # تحميل الفيديو والملفات المباشرة
+    "playlist_error": {
+        "ar": "الرابط ده رابط قايمة تشغيل أو قناة، مش فيديو واحد.\n"
+              "افتح الفيديو نفسه في المتصفح وخد رابطه، أو دوس زرار "
+              "التحميل فوق الفيديو وهو شغال.",
+        "en": "This link is a playlist or channel, not a single video.\n"
+              "Open the video itself in the browser and copy its link, "
+              "or press the download button over the playing video."},
+    "kind_video": {"ar": "الفيديو", "en": "video"},
+    "kind_audio": {"ar": "الصوت", "en": "audio"},
+    "downloading_kind": {"ar": "جاري تحميل {kind}",
+                         "en": "Downloading {kind}"},
+    "merging": {"ar": "جاري دمج الصوت والصورة...",
+                "en": "Merging audio and video..."},
+    "merging_elapsed": {
+        "ar": "جاري دمج الصوت والصورة... (مرّت {seconds} ثانية)",
+        "en": "Merging audio and video... ({seconds}s elapsed)"},
+    "ffmpeg_missing": {
+        "ar": "مفيش ffmpeg مثبّت، والفيديو ده مفيهوش نسخة جاهزة "
+              "(صوت+صورة مع بعض).\n"
+              "ثبّت ffmpeg بالأمر: winget install Gyan.FFmpeg",
+        "en": "ffmpeg is not installed, and this video has no ready "
+              "version (audio+video combined).\n"
+              "Install ffmpeg with: winget install Gyan.FFmpeg"},
+    "direct_no_multi": {
+        "ar": "السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...",
+        "en": "Server does not support multi-part download, "
+              "downloading normally..."},
+    "multi_parts_prefix": {"ar": "تحميل متعدد ({count} أجزاء)",
+                           "en": "Multi-part download ({count} parts)"},
+    "single_downloading": {"ar": "جاري التحميل", "en": "Downloading"},
+    "corrupt_state": {"ar": "حالة تالفة", "en": "corrupt state"},
+    "server_unexpected": {"ar": "رد غير متوقع من السيرفر: {code}",
+                          "en": "Unexpected server response: {code}"},
+    "connection_closed_early": {"ar": "الاتصال قفل بدري",
+                                "en": "Connection closed early"},
+    "download_incomplete": {"ar": "التحميل ما اكتملش — جرّب إعادة المحاولة",
+                            "en": "Download did not complete — "
+                                  "try retrying"},
+}
+
+
+def _apply_language(lang):
+    """تثبيت لغة الواجهة الحالية (ar/en) — أي قيمة غريبة ترجع للعربية."""
+    global _LANG
+    _LANG = lang if lang in _LANGUAGES else "ar"
+    return _LANG
+
+
+def _tr(key, **fmt):
+    """نص الواجهة بالمفتاح وباللغة الحالية، مع تعويض {placeholders}.
+    مفتاح ناقص يرجع المفتاح نفسه بدل ما البرنامج يقع."""
+    entry = _STRINGS.get(key) or {}
+    text = entry.get(_LANG) or entry.get("ar") or key
+    if fmt:
+        try:
+            return text.format(**fmt)
+        except Exception:
+            return text
+    return text
+
+
 
 def _should_start_hidden(argv, start_minimized, tray_available):
     """يبدأ البرنامج مستخبي جنب الساعة ولا نافذته ظاهرة؟
@@ -64,8 +491,8 @@ def _fmt_speed(bytes_per_sec):
         return None
     mbps = bytes_per_sec / (1024 * 1024)
     if mbps >= 0.1:
-        return f"{mbps:.1f} ميجا/ث"
-    return f"{bytes_per_sec / 1024:.0f} كيلو/ث"
+        return _tr("speed_mb", value=f"{mbps:.1f}")
+    return _tr("speed_kb", value=f"{bytes_per_sec / 1024:.0f}")
 
 
 def _fmt_eta(seconds):
@@ -89,16 +516,17 @@ def _progress_line(prefix, downloaded, total, speed_bps=None, eta_s=None):
     if total and total > 0:
         percent = min(100.0, (downloaded or 0) / total * 100)
         parts.append(f"{prefix}: {percent:.1f}%")
-        parts.append(f"{_fmt_mb(downloaded)} من {_fmt_mb(total)} ميجا")
+        parts.append(_tr("progress_of", done=_fmt_mb(downloaded),
+                         total=_fmt_mb(total)))
     else:
         parts.append(prefix)
-        parts.append(f"نزل {_fmt_mb(downloaded)} ميجا")
+        parts.append(_tr("progress_downloaded", done=_fmt_mb(downloaded)))
     speed = _fmt_speed(speed_bps)
     if speed:
-        parts.append(f"السرعة {speed}")
+        parts.append(_tr("progress_speed", speed=speed))
     eta = _fmt_eta(eta_s)
     if eta:
-        parts.append(f"المتبقي حوالي {eta}")
+        parts.append(_tr("progress_eta", eta=eta))
     return " — ".join(parts)
 
 
@@ -269,7 +697,10 @@ def _filename_from_disposition(header):
 class DownloadManagerApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("مدير التحميلات - Mini IDM")
+        # لغة الواجهة من ملف الحالة قبل بناء أي حاجة — العربية افتراضياً
+        self.language = _apply_language(
+            self._load_window_state().get("language"))
+        self.root.title(_tr("window_title"))
         self.root.geometry("760x680")
         self.root.resizable(True, True)
 
@@ -369,34 +800,205 @@ class DownloadManagerApp:
     def _build_file_menu(self):
         """قائمة "الملف" في أعلى النافذة:
         تصغير (يفضل شغال في الخلفية) / البدء مصغّراً جنب الساعة /
-        حد السرعة / خروج نهائي.
+        حد السرعة / اللغة / خروج نهائي.
         حد السرعة من القائمة هو نفسه اختيار صف الإعدادات وبيتزامن معاه."""
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=0)
         file_menu.add_command(
-            label="تصغير (يفضل شغال في الخلفية)",
+            label=_tr("minimize_bg"),
             command=self._minimize_to_background)
         self._start_minimized_var = tk.BooleanVar(
             value=self._start_minimized)
         file_menu.add_checkbutton(
-            label="البدء مصغّراً جنب الساعة",
+            label=_tr("start_minimized"),
             variable=self._start_minimized_var,
             command=self._on_start_minimized_changed)
         speed_menu = tk.Menu(file_menu, tearoff=0)
         self._speed_menu_var = tk.DoubleVar(value=self._speed_limit_mbps)
-        for label, value in (("بلا حد", 0.0), ("1 ميجا/ث", 1.0),
-                             ("2 ميجا/ث", 2.0), ("5 ميجا/ث", 5.0),
-                             ("10 ميجا/ث", 10.0)):
+        for label, value in ((_tr("no_limit_menu"), 0.0),
+                             (_tr("speed_mb", value=1), 1.0),
+                             (_tr("speed_mb", value=2), 2.0),
+                             (_tr("speed_mb", value=5), 5.0),
+                             (_tr("speed_mb", value=10), 10.0)):
             speed_menu.add_radiobutton(
                 label=label, value=value, variable=self._speed_menu_var,
                 command=lambda v=value: self._set_speed_limit(v))
-        file_menu.add_cascade(label="حد السرعة", menu=speed_menu)
+        file_menu.add_cascade(label=_tr("speed_limit_menu"), menu=speed_menu)
+        # اللغة: العربية (الافتراضية) أو English — التبديل فوري وبيتحفظ
+        language_menu = tk.Menu(file_menu, tearoff=0)
+        self._language_var = tk.StringVar(value=self.language)
+        language_menu.add_radiobutton(
+            label="العربية", value="ar", variable=self._language_var,
+            command=lambda: self._set_language("ar"))
+        language_menu.add_radiobutton(
+            label="English", value="en", variable=self._language_var,
+            command=lambda: self._set_language("en"))
+        file_menu.add_cascade(label=_tr("language_menu"),
+                              menu=language_menu)
         file_menu.add_separator()
-        file_menu.add_command(label="خروج نهائي", command=self._exit_app)
-        menubar.add_cascade(label="الملف", menu=file_menu)
+        file_menu.add_command(label=_tr("exit_app"), command=self._exit_app)
+        menubar.add_cascade(label=_tr("file_menu"), menu=file_menu)
         self.root.config(menu=menubar)
         self._file_menu = file_menu
         self._speed_menu = speed_menu
+        self._language_menu = language_menu
+
+    # --- لغة الواجهة (العربية / English) ---
+    @staticmethod
+    def _translate_quality_text(text, to_lang):
+        """ترجمة تسمية جودة معروضة (فيديو/صوت/حجم) للغة التانية —
+        عشان قايمة الجودات والمهام الموجودة تتبدل مع الواجهة."""
+        if not text:
+            return text
+        pairs = [("فيديو - ", "Video - "),
+                 ("صوت فقط (أفضل جودة)", "Audio only (best quality)"),
+                 ("تلقائي (أفضل جودة)", "Automatic (best quality)"),
+                 ("الحجم غير معروف", "Size unknown"),
+                 ("حوالي ", "about "), (" ميجا", " MB"),
+                 (" كيلو", " KB"), (" بايت", " bytes")]
+        if to_lang != "en":
+            pairs = [(en, ar) for ar, en in pairs]
+        for old, new in pairs:
+            text = text.replace(old, new)
+        return text
+
+    def _translate_job_texts(self, to_lang):
+        """ترجمة حالات المهام الموجودة وتسميات جودتها عند تبديل اللغة —
+        النصوص المعروفة بس؛ العناوين وأخطاء السيرفر بتفضل زي ما هي."""
+        exact = {}
+        for entry in _STRINGS.values():
+            if "{" not in entry["ar"] and "{" not in entry["en"]:
+                exact[entry["ar"] if to_lang == "en" else entry["en"]] = \
+                    entry[to_lang]
+        patterns = [
+            (r"^اكتمل ✅: (.*)$", r"Completed ✅: \1"),
+            (r"^Completed ✅: (.*)$", r"اكتمل ✅: \1"),
+            (r"^فشل ❌: (.*)$", r"Failed ❌: \1"),
+            (r"^Failed ❌: (.*)$", r"فشل ❌: \1"),
+            (r"^إعادة محاولة \((\d+)/(\d+)\)\.\.\.$",
+             r"Retrying (\1/\2)..."),
+            (r"^Retrying \((\d+)/(\d+)\)\.\.\.$",
+             r"إعادة محاولة (\1/\2)..."),
+            (r"^جاري دمج الصوت والصورة\.\.\. \(مرّت (\d+) ثانية\)$",
+             r"Merging audio and video... (\1s elapsed)"),
+            (r"^Merging audio and video\.\.\. \((\d+)s elapsed\)$",
+             r"جاري دمج الصوت والصورة... (مرّت \1 ثانية)"),
+        ]
+        with self._queue_lock:
+            jobs = list(self.jobs)
+        for job in jobs:
+            text = job.get("status_text") or ""
+            if text in exact:
+                job["status_text"] = exact[text]
+            else:
+                for pattern, repl in patterns:
+                    if re.match(pattern, text):
+                        job["status_text"] = re.sub(pattern, repl, text)
+                        break
+            job["quality"] = self._translate_quality_text(
+                job.get("quality") or "", to_lang)
+
+    def _set_language(self, lang):
+        """تبديل لغة الواجهة فوراً: إعادة بناء الواجهة باللغة الجديدة
+        مع الحفاظ على الرابط والإعدادات وقائمة التحميلات وحجم النافذة،
+        وحفظ الاختيار في ملف الحالة. مجلدات التصنيف على القرص بتفضل
+        بأسمائها العربية زي ما هي."""
+        lang = lang if lang in _LANGUAGES else "ar"
+        if lang == self.language and hasattr(self, "url_entry"):
+            return
+        # التقاط حالة الواجهة الحالية قبل إعادة البناء
+        url_text = self.url_entry.get() if hasattr(self, "url_entry") else ""
+        proxy_text = (self.proxy_entry.get()
+                      if hasattr(self, "proxy_entry") else self._proxy)
+        quality_values = []
+        quality_selected = ""
+        if hasattr(self, "quality_combo"):
+            quality_values = list(self.quality_combo["values"] or [])
+            quality_selected = self.quality_combo.get()
+        fetch_state = (str(self.fetch_btn.cget("state"))
+                       if hasattr(self, "fetch_btn") else "normal")
+        download_state = (str(self.download_btn.cget("state"))
+                          if hasattr(self, "download_btn") else "normal")
+        progress_value = (self.progress_bar.cget("value")
+                          if hasattr(self, "progress_bar") else 0)
+        queue_visible = getattr(self, "queue_visible", True)
+        geometry = self.root.geometry()
+        zoomed = self.root.state() == "zoomed"
+        selected = ()
+        if hasattr(self, "queue_tree"):
+            try:
+                selected = self.queue_tree.selection()
+            except Exception:
+                selected = ()
+
+        self.language = _apply_language(lang)
+        self._update_state(language=self.language)
+        self._translate_job_texts(lang)
+        self.available_qualities = {
+            self._translate_quality_text(label, lang): code
+            for label, code in self.available_qualities.items()}
+
+        for child in list(self.root.winfo_children()):
+            child.destroy()
+        self.root.title(_tr("window_title"))
+        self._build_ui()
+
+        # استرجاع حالة الواجهة باللغة الجديدة
+        self.url_entry.insert(0, url_text)
+        self.proxy_entry.delete(0, tk.END)
+        self.proxy_entry.insert(0, proxy_text)
+        if quality_values:
+            self.quality_combo["values"] = [
+                self._translate_quality_text(v, lang)
+                for v in quality_values]
+            self.quality_combo.set(
+                self._translate_quality_text(quality_selected, lang))
+        elif quality_selected:
+            self.quality_combo.set(_tr("quality_placeholder"))
+        self.parts_combo.set(str(self._parts_value))
+        self.concurrent_combo.set(str(self._concurrent_value))
+        self.speed_combo.set(
+            _tr("no_limit") if self._speed_limit_mbps == 0
+            else f"{self._speed_limit_mbps:g}")
+        self.cookies_combo.set(
+            _tr("none") if not self._cookies_browser else
+            next((label for label, value in self.COOKIES_CHOICES.items()
+                  if value == self._cookies_browser
+                  and label not in ("بدون", "None")), _tr("none")))
+        self.categorize_var.set(self._categorize)
+        self.auto_extract_var.set(self._auto_extract)
+        self.shutdown_var.set(self._shutdown_when_done)
+        if self._shutdown_after_id is not None:
+            self.cancel_shutdown_btn.config(state="normal")
+        self.fetch_btn.config(state=fetch_state)
+        self.download_btn.config(state=download_state)
+        self.progress_bar.config(value=progress_value)
+        if not queue_visible:
+            self.queue_tree.pack_forget()
+            self.queue_toggle_btn.config(text=_tr("downloads_list_up"))
+            self.queue_visible = False
+        if zoomed:
+            try:
+                self.root.state("zoomed")
+            except Exception:
+                pass
+        else:
+            try:
+                self.root.geometry(geometry)
+            except Exception:
+                pass
+        self._do_refresh_queue_ui()
+        for iid in selected:
+            if self.queue_tree.exists(iid):
+                self.queue_tree.selection_add(iid)
+        # قايمة أيقونة الساعة تتبدل مع اللغة كمان
+        if getattr(self, "_tray_icon", None) is not None:
+            try:
+                self._tray_icon.menu = self._tray_menu()
+                self._tray_icon.update_menu()
+            except Exception:
+                pass
+        self.update_status(_tr("language_changed"), progress_value)
 
     def _minimize_to_background(self):
         """تصغير النافذة والبرنامج يفضل شغال في الخلفية جنب الساعة —
@@ -412,7 +1014,7 @@ class DownloadManagerApp:
         # قائمة "الملف" فوق النافذة — تصغير في الخلفية، حد السرعة، خروج نهائي
         self._build_file_menu()
         # إطار الرابط
-        url_frame = ttk.LabelFrame(self.root, text="رابط التحميل (فيديو أو ملف مباشر)", padding=6)
+        url_frame = ttk.LabelFrame(self.root, text=_tr("url_frame"), padding=6)
         url_frame.pack(fill="x", padx=12, pady=(6, 2))
 
         self.url_entry = ttk.Entry(url_frame, width=55)
@@ -421,24 +1023,24 @@ class DownloadManagerApp:
         self.url_entry.bind("<Control-v>", self._on_paste_key)
         self.url_entry.bind("<Control-V>", self._on_paste_key)
 
-        self.fetch_btn = ttk.Button(url_frame, text="جلب الجودات", command=self.start_fetch_qualities)
+        self.fetch_btn = ttk.Button(url_frame, text=_tr("fetch_qualities"), command=self.start_fetch_qualities)
         self.fetch_btn.pack(side="right")
 
         # زر لصق: بديل مضمون لـ Ctrl+V في أي لغة كيبورد
-        self.paste_btn = ttk.Button(url_frame, text="📋 لصق", command=self.paste_url)
+        self.paste_btn = ttk.Button(url_frame, text=_tr("paste"), command=self.paste_url)
         self.paste_btn.pack(side="right", padx=(0, 5))
 
         # إطار اختيار الجودة (لليوتيوب)
         quality_frame = ttk.Frame(self.root, padding=(12, 2))
         quality_frame.pack(fill="x")
 
-        ttk.Label(quality_frame, text="الجودة (للفيديو):").pack(side="left", padx=(0, 10))
+        ttk.Label(quality_frame, text=_tr("quality_label")).pack(side="left", padx=(0, 10))
         self.quality_combo = ttk.Combobox(quality_frame, state="readonly", width=35)
-        self.quality_combo.set("اختر الجودة بعد جلبها (أو اتركه للروابط المباشرة)")
+        self.quality_combo.set(_tr("quality_placeholder"))
         self.quality_combo.pack(side="left", fill="x", expand=True)
 
         # عدد أجزاء التحميل المتوازي — أكثر = أسرع مع سيرفرات بتحدد سرعة الاتصال
-        ttk.Label(quality_frame, text="عدد الأجزاء:").pack(side="left", padx=(15, 5))
+        ttk.Label(quality_frame, text=_tr("parts_label")).pack(side="left", padx=(15, 5))
         self.parts_combo = ttk.Combobox(quality_frame, state="readonly", width=5,
                                         values=("4", "8", "16", "32"))
         self.parts_combo.set("8")
@@ -449,23 +1051,23 @@ class DownloadManagerApp:
         settings_frame = ttk.Frame(self.root, padding=(12, 0))
         settings_frame.pack(fill="x")
 
-        ttk.Label(settings_frame, text="تحميلات في نفس الوقت:").pack(side="left", padx=(0, 5))
+        ttk.Label(settings_frame, text=_tr("concurrent_label")).pack(side="left", padx=(0, 5))
         self.concurrent_combo = ttk.Combobox(settings_frame, state="readonly", width=4,
                                              values=("1", "2", "3"))
         self.concurrent_combo.set("1")
         self.concurrent_combo.pack(side="left", padx=(0, 15))
         self.concurrent_combo.bind("<<ComboboxSelected>>", self._on_concurrent_changed)
 
-        ttk.Label(settings_frame, text="حد السرعة (ميجا/ث):").pack(side="left", padx=(0, 5))
+        ttk.Label(settings_frame, text=_tr("speed_limit_label")).pack(side="left", padx=(0, 5))
         self.speed_combo = ttk.Combobox(
             settings_frame, state="readonly", width=9,
-            values=("بدون حد", "0.5", "1", "2", "5", "10"))
-        self.speed_combo.set("بدون حد")
+            values=(_tr("no_limit"), "0.5", "1", "2", "5", "10"))
+        self.speed_combo.set(_tr("no_limit"))
         self.speed_combo.pack(side="left", padx=(0, 15))
         self.speed_combo.bind("<<ComboboxSelected>>", self._on_speed_changed)
 
         self.categorize_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(settings_frame, text="تصنيف تلقائي في مجلدات",
+        ttk.Checkbutton(settings_frame, text=_tr("categorize"),
                         variable=self.categorize_var,
                         command=self._on_categorize_changed).pack(side="left")
 
@@ -475,77 +1077,77 @@ class DownloadManagerApp:
         self.shutdown_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             shutdown_frame,
-            text="إطفاء الجهاز بعد انتهاء التحميلات",
+            text=_tr("shutdown_after"),
             variable=self.shutdown_var,
             command=self._on_shutdown_toggle).pack(side="left", padx=(0, 10))
         self.cancel_shutdown_btn = ttk.Button(
-            shutdown_frame, text="إلغاء الإطفاء", state="disabled",
+            shutdown_frame, text=_tr("cancel_shutdown"), state="disabled",
             command=self._cancel_shutdown_countdown)
         self.cancel_shutdown_btn.pack(side="left", padx=(0, 15))
         # فك الضغط التلقائي: الملف المضغوط يتفك لوحده بعد ما ينزل
         self.auto_extract_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             shutdown_frame,
-            text="فك الضغط التلقائي بعد التحميل",
+            text=_tr("auto_extract"),
             variable=self.auto_extract_var,
             command=self._on_auto_extract_changed).pack(side="left")
 
         # كوكيز المتصفح (للمواقع اللي محتاجة تسجيل دخول) + بروكسي اختياري
         network_frame = ttk.Frame(self.root, padding=(12, 2))
         network_frame.pack(fill="x")
-        ttk.Label(network_frame, text="كوكيز المتصفح:").pack(side="left", padx=(0, 5))
+        ttk.Label(network_frame, text=_tr("cookies_label")).pack(side="left", padx=(0, 5))
         self.cookies_combo = ttk.Combobox(
             network_frame, state="readonly", width=9,
-            values=("بدون", "Chrome", "Brave", "Edge", "Firefox"))
-        self.cookies_combo.set("بدون")
+            values=(_tr("none"), "Chrome", "Brave", "Edge", "Firefox"))
+        self.cookies_combo.set(_tr("none"))
         self.cookies_combo.pack(side="left", padx=(0, 15))
         self.cookies_combo.bind("<<ComboboxSelected>>", self._on_cookies_changed)
-        ttk.Label(network_frame, text="البروكسي:").pack(side="left", padx=(0, 5))
+        ttk.Label(network_frame, text=_tr("proxy_label")).pack(side="left", padx=(0, 5))
         self.proxy_entry = ttk.Entry(network_frame, width=30)
         self.proxy_entry.pack(side="left", padx=(0, 5), fill="x", expand=True)
         self.proxy_entry.bind("<Return>", lambda e: self._apply_proxy())
-        ttk.Button(network_frame, text="تطبيق البروكسي",
+        ttk.Button(network_frame, text=_tr("apply_proxy"),
                    command=self._apply_proxy).pack(side="left")
 
         # إطار مسار الحفظ
         path_frame = ttk.Frame(self.root, padding=(12, 3))
         path_frame.pack(fill="x")
 
-        ttk.Label(path_frame, text="مسار الحفظ:").pack(side="left", padx=(0, 10))
+        ttk.Label(path_frame, text=_tr("save_path_label")).pack(side="left", padx=(0, 10))
         self.path_label = ttk.Label(path_frame, text=self.save_path, relief="sunken", width=42)
         self.path_label.pack(side="left", padx=(0, 10), fill="x", expand=True)
 
-        ttk.Button(path_frame, text="تغيير المسار", command=self.choose_directory).pack(side="right")
-        ttk.Button(path_frame, text="📂 فتح المجلد", command=self.open_save_folder).pack(side="right", padx=(0, 5))
+        ttk.Button(path_frame, text=_tr("change_path"), command=self.choose_directory).pack(side="right")
+        ttk.Button(path_frame, text=_tr("open_folder"), command=self.open_save_folder).pack(side="right", padx=(0, 5))
 
         # شريط التقدم والحالة
-        progress_frame = ttk.LabelFrame(self.root, text="حالة التحميل", padding=6)
+        progress_frame = ttk.LabelFrame(self.root, text=_tr("download_status_frame"), padding=6)
         progress_frame.pack(fill="x", padx=12, pady=(3, 2))
 
         self.progress_bar = ttk.Progressbar(progress_frame, orient="horizontal", length=540, mode="determinate")
         self.progress_bar.pack(fill="x", pady=(0, 2))
 
-        self.status_label = ttk.Label(progress_frame, text="جاهز للتحميل")
+        self.status_label = ttk.Label(progress_frame, text=_tr("ready"))
         self.status_label.pack()
 
         # أزرار الطابور
         queue_btn_frame = ttk.Frame(self.root, padding=(12, 2))
         queue_btn_frame.pack(fill="x")
 
-        self.download_btn = ttk.Button(queue_btn_frame, text="⬇ بدء التحميل",
+        self.download_btn = ttk.Button(queue_btn_frame, text=_tr("start_download"),
                                        command=self.start_download)
         self.download_btn.pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text="⏸ إيقاف مؤقت",
+        ttk.Button(queue_btn_frame, text=_tr("pause"),
                    command=self.pause_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text="▶ متابعة",
+        ttk.Button(queue_btn_frame, text=_tr("resume"),
                    command=self.resume_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text="🔄 إعادة المحاولة",
+        ttk.Button(queue_btn_frame, text=_tr("retry"),
                    command=self.retry_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text="🗑 حذف",
+        ttk.Button(queue_btn_frame, text=_tr("delete"),
                    command=self.delete_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text="🧹 مسح المكتمل",
+        ttk.Button(queue_btn_frame, text=_tr("clear_done"),
                    command=self.clear_finished).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text="📋 روابط متعددة",
+        ttk.Button(queue_btn_frame, text=_tr("batch_links"),
                    command=self._show_batch_dialog).pack(side="left")
 
         # قائمة التحميلات
@@ -554,15 +1156,15 @@ class DownloadManagerApp:
 
         # زر تصغير/تكبير القائمة
         self.queue_visible = True
-        self.queue_toggle_btn = ttk.Button(queue_frame, text="🔽 قائمة التحميلات",
+        self.queue_toggle_btn = ttk.Button(queue_frame, text=_tr("downloads_list"),
                                            command=self.toggle_queue)
         self.queue_toggle_btn.pack(anchor="w")
 
         self.queue_tree = ttk.Treeview(queue_frame, columns=("status", "progress"),
                                        show="tree headings", height=5)
-        self.queue_tree.heading("#0", text="الرابط / الاسم")
-        self.queue_tree.heading("status", text="الحالة")
-        self.queue_tree.heading("progress", text="النسبة")
+        self.queue_tree.heading("#0", text=_tr("col_name"))
+        self.queue_tree.heading("status", text=_tr("col_status"))
+        self.queue_tree.heading("progress", text=_tr("col_percent"))
         self.queue_tree.column("#0", width=380)
         self.queue_tree.column("status", width=130)
         self.queue_tree.column("progress", width=70)
@@ -576,40 +1178,27 @@ class DownloadManagerApp:
             self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
             ttk.Checkbutton(
                 footer_frame,
-                text="🚀 تشغيل مع ويندوز (مستخبي جنب الساعة)",
+                text=_tr("autostart"),
                 variable=self.autostart_var,
                 command=self._toggle_autostart,
             ).pack(side="left", padx=(0, 10))
-        ttk.Button(footer_frame, text="ℹ️ عن البرنامج",
+        ttk.Button(footer_frame, text=_tr("about_btn"),
                    command=self.show_about).pack(side="left", padx=(0, 10))
         ttk.Label(footer_frame,
-                  text="المطوّر: أيمن خليل — aymankhalel@hotmail.com").pack(side="left")
+                  text=_tr("developer_line")).pack(side="left")
 
     def show_about(self):
         """نافذة تعريف بالبرنامج والمطوّر."""
         if self._extension_listener_on:
-            ext = ("إضافة المتصفح: شغالة ✅ (افتح أي فيديو ودوس زرار التحميل)\n"
-                   f"منفذ الاتصال بالإضافة: {self._listener_port} — "
-                   f"حساب ويندوز: {self._username or 'غير معروف'}")
+            ext = _tr("about_ext_on", port=self._listener_port,
+                      username=self._username or _tr("unknown"))
         else:
-            ext = ("إضافة المتصفح: مش شغالة "
-                   f"(كل المنافذ {EXTENSION_PORT_MIN}-{EXTENSION_PORT_MAX} مشغولة)")
-        if self._tray_icon is not None:
-            tray = ("\n\nقفل النافذة بيستخبى البرنامج جنب الساعة ويكمّل شغل "
-                    "في الخلفية.\nالإغلاق الحقيقي: كليك يمين على الأيقونة "
-                    "← إغلاق البرنامج.\nالبرنامج بيبدأ مصغّراً جنب الساعة — "
-                    "تقدر تلغي ده من قائمة الملف.")
-        else:
-            tray = ""
+            ext = _tr("about_ext_off", min=EXTENSION_PORT_MIN,
+                      max=EXTENSION_PORT_MAX)
+        tray = _tr("about_tray") if self._tray_icon is not None else ""
         messagebox.showinfo(
-            "عن البرنامج",
-            "Mini IDM — مدير التحميلات\n"
-            "الإصدار 1.0\n\n"
-            "المطوّر: أيمن خليل\n"
-            "البريد الإلكتروني:\n"
-            "aymankhalel@hotmail.com\n"
-            "aymankhalel1@gmail.com\n\n"
-            + ext + tray,
+            _tr("about_title"),
+            _tr("about_intro") + ext + tray,
         )
 
     def choose_directory(self):
@@ -619,7 +1208,7 @@ class DownloadManagerApp:
             self.path_label.config(text=self.save_path)
             self._ensure_category_folders()
             self._save_window_state()
-            self.update_status(f"مسار الحفظ: {folder}", 0)
+            self.update_status(_tr("save_path_status", folder=folder), 0)
 
     def paste_url(self):
         """يلصق الرابط المنسوخ في خانة الرابط.
@@ -630,7 +1219,7 @@ class DownloadManagerApp:
             text = ""
         text = (text or "").strip()
         if not text:
-            messagebox.showwarning("تنبيه", "الحافظة فاضية أو مفيش نص منسوخ.")
+            messagebox.showwarning(_tr("notice"), _tr("clipboard_empty"))
             return
         urls = self._extract_urls(text)
         if len(urls) > 1:
@@ -662,7 +1251,8 @@ class DownloadManagerApp:
             if os.path.isdir(job_folder):
                 folder = job_folder
         if not os.path.isdir(folder):
-            messagebox.showwarning("تنبيه", f"المجلد غير موجود:\n{folder}")
+            messagebox.showwarning(_tr("notice"),
+                                   _tr("folder_missing", folder=folder))
             return
         try:
             if os.name == "nt":
@@ -672,7 +1262,8 @@ class DownloadManagerApp:
             else:
                 subprocess.Popen(["xdg-open", folder])
         except Exception as e:
-            messagebox.showerror("خطأ", f"تعذر فتح المجلد:\n{e}")
+            messagebox.showerror(_tr("error"),
+                                 _tr("open_folder_failed", error=e))
 
     def is_youtube_url(self, url):
         return "youtube.com" in url or "youtu.be" in url
@@ -854,7 +1445,7 @@ class DownloadManagerApp:
             for info in zf.infolist():
                 dest = self._safe_member_path(target_dir, info.filename)
                 if dest is None:
-                    raise ValueError("فيه مسار غير آمن جوه الملف المضغوط")
+                    raise ValueError(_tr("unsafe_path"))
                 # روابط رمزية جوه zip: نتجاهلها عشان ما تشاورش برّه
                 if (info.external_attr >> 16) & 0o170000 == 0o120000:
                     continue
@@ -870,7 +1461,7 @@ class DownloadManagerApp:
             for member in tf.getmembers():
                 dest = self._safe_member_path(target_dir, member.name)
                 if dest is None:
-                    raise ValueError("فيه مسار غير آمن جوه الملف المضغوط")
+                    raise ValueError(_tr("unsafe_path"))
                 if member.isdir():
                     os.makedirs(dest, exist_ok=True)
                     continue
@@ -890,7 +1481,7 @@ class DownloadManagerApp:
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=3600)
         if result.returncode != 0:
-            raise RuntimeError("7-Zip ما قدرش يفك الملف")
+            raise RuntimeError(_tr("sevenzip_failed"))
 
     def _extract_archive(self, archive):
         """يفك ملف مضغوط في مجلد باسمه جنبه. يرجع (نجح؟، رسالة عربية).
@@ -899,15 +1490,14 @@ class DownloadManagerApp:
         name = os.path.basename(archive)
         kind = self._archive_kind(archive)
         if kind is None:
-            return False, f"تخطينا فك ضغط {name}: نوع مش مدعوم"
+            return False, _tr("extract_unsupported", name=name)
         seven_zip = None
         if kind == "sevenzip":
             seven_zip = self._find_7zip()
             if not seven_zip:
-                return False, (f"اكتمل التحميل ✅ — تخطينا فك ضغط {name}: "
-                               "برنامج 7-Zip مش متثبت على الجهاز")
+                return False, _tr("extract_no_7zip", name=name)
         parent = os.path.dirname(os.path.abspath(archive))
-        stem = self._archive_stem(archive) or "مفكوك"
+        stem = self._archive_stem(archive) or _tr("extracted_stem")
         target = os.path.join(parent, stem)
         counter = 1
         while os.path.exists(target) and (
@@ -925,12 +1515,12 @@ class DownloadManagerApp:
         except Exception as e:
             # ملف تالف أو محمي بكلمة سر أو مسار غير آمن: التحميل نفسه
             # ناجح، الفك بس اللي ما تمش والأرشيف يفضل زي ما هو
-            reason = str(e)[:80] or "سبب غير معروف"
+            reason = str(e)[:80] or _tr("extract_unknown_reason")
             if "password" in reason.lower() or "encrypted" in reason.lower():
-                reason = "الملف محمي بكلمة سر"
-            return False, (f"اكتمل التحميل ✅ — ما قدرناش نفك ضغط {name} "
-                           f"({reason})، الملف المضغوط زي ما هو")
-        return True, f"تم فك ضغط {name} في مجلد «{os.path.basename(target)}» ✅"
+                reason = _tr("extract_password")
+            return False, _tr("extract_failed", name=name, reason=reason)
+        return True, _tr("extract_done_msg", name=name,
+                         folder=os.path.basename(target))
 
     def _maybe_auto_extract(self, job):
         """بعد اكتمال تحميل: لو الفك التلقائي شغال والملف مضغوط،
@@ -950,15 +1540,15 @@ class DownloadManagerApp:
 
     def _auto_extract_worker(self, job, filepath):
         try:
-            job["status_text"] = "اكتمل ✅ — جاري فك الضغط..."
+            job["status_text"] = _tr("extracting_status")
             try:
                 self._refresh_queue_ui()
             except Exception:
                 pass
             ok, message = self._extract_archive(filepath)
             if not job.get("removed"):
-                job["status_text"] = ("اكتمل ✅ — تم فك الضغط" if ok
-                                      else "اكتمل ✅")
+                job["status_text"] = (_tr("extracted_status") if ok
+                                      else _tr("completed_status"))
                 try:
                     self.update_status(message, 100)
                     self._refresh_queue_ui()
@@ -1147,7 +1737,7 @@ class DownloadManagerApp:
             def _reject_unauthorized(self):
                 self._send_json(
                     {"ok": False,
-                     "message": "طلب مرفوض — المستمع ده للإضافة بس"}, 403)
+                     "message": _tr("listener_rejected")}, 403)
 
             def _request_url(self, parsed):
                 """رابط التحميل من جسم POST (JSON أو فورم) أو من
@@ -1210,9 +1800,9 @@ class DownloadManagerApp:
                 if parsed.path in ("/add", "/open", "/show"):
                     self._send_json(
                         {"ok": False,
-                         "message": "العملية دي POST بس"}, 405)
+                         "message": _tr("post_only")}, 405)
                     return
-                self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
+                self._send_json({"ok": False, "message": _tr("unknown_path")}, 404)
 
             def do_POST(self):
                 if not self._authorized():
@@ -1236,9 +1826,9 @@ class DownloadManagerApp:
                     # نسخة تانية اتفتحت والبرنامج شغال في الخلفية:
                     # نظهر النافذة بدل ما نفتح نسخة جديدة
                     app.root.after(0, app._bring_to_front)
-                    self._send_json({"ok": True, "message": "تم إظهار البرنامج"})
+                    self._send_json({"ok": True, "message": _tr("shown_msg")})
                     return
-                self._send_json({"ok": False, "message": "مسار غير معروف"}, 404)
+                self._send_json({"ok": False, "message": _tr("unknown_path")}, 404)
 
         server = None
         for port in range(EXTENSION_PORT_MIN, EXTENSION_PORT_MAX + 1):
@@ -1255,8 +1845,8 @@ class DownloadManagerApp:
         if self._listener_port != self.EXTENSION_PORT:
             # منفذ بديل: غالباً نسخة تانية شغالة في حساب ويندوز تاني.
             # نبلّغ المستخدم في شريط الحالة (بعد ما الواجهة تجهز).
-            msg = (f"الاتصال بالإضافة على منفذ بديل {self._listener_port} "
-                   f"(حساب {self._username}) — الإضافة هتلاقيه لوحدها")
+            msg = _tr("alt_port_status", port=self._listener_port,
+                      username=self._username)
             try:
                 self.root.after(800, lambda: self.update_status(msg, 0))
             except Exception:
@@ -1274,16 +1864,16 @@ class DownloadManagerApp:
         للبرنامج ونافذته تتجاب لقدام عشان المستخدم يختار الجودة ويدوس
         بدء التحميل — من غير تحميل أوتوماتيك."""
         if not url or not (url.startswith("http://") or url.startswith("https://")):
-            return False, "رابط غير صالح"
+            return False, _tr("invalid_link")
         with self._queue_lock:
             for job in self.jobs:
                 if (not job["removed"] and job["url"] == url
                         and job["status"] in ("waiting", "downloading", "paused", "retrying")):
-                    return False, "الرابط موجود في الطابور بالفعل"
+                    return False, _tr("already_queued")
         if self._looks_like_direct_file(url):
             self._new_job(url)
-            self.update_status("وصل رابط من المتصفح 🌐")
-            return True, "تمت الإضافة إلى الطابور ✅"
+            self.update_status(_tr("link_received"))
+            return True, _tr("added_queue_ok")
         # فيديو: الرابط بس يروح للبرنامج، ونافذته تتجاب لقدام
         return self._extension_open_url(url)
 
@@ -1292,14 +1882,14 @@ class DownloadManagerApp:
         ونافذة البرنامج تتجاب لقدام عشان المستخدم يختار الجودة ويدوس بدء التحميل.
         لو الرابط موجود في الطابور أصلاً بيرفضه عشان ما يتضافش مرتين."""
         if not url or not (url.startswith("http://") or url.startswith("https://")):
-            return False, "رابط غير صالح"
+            return False, _tr("invalid_link")
         with self._queue_lock:
             for job in self.jobs:
                 if (not job["removed"] and job["url"] == url
                         and job["status"] in ("waiting", "downloading", "paused", "retrying")):
-                    return False, "الرابط موجود في الطابور بالفعل"
+                    return False, _tr("already_queued")
         self.root.after(0, lambda: self._open_url_in_app(url))
-        return True, "تم إرسال الرابط إلى البرنامج — اختر الجودة ودوس بدء التحميل"
+        return True, _tr("link_sent_choose")
 
     def _open_url_in_app(self, url):
         """(في خيط الواجهة) يحط الرابط في الخانة، يجيب النافذة لقدام،
@@ -1315,9 +1905,9 @@ class DownloadManagerApp:
         self._pending_fetch_url = url
         self._bring_to_front()
         if self._looks_like_direct_file(url):
-            self.update_status("وصل رابط من المتصفح — دوس بدء التحميل", 0)
+            self.update_status(_tr("link_received_press"), 0)
             return
-        self.update_status("جاري جلب الجودات المتاحة...", 0)
+        self.update_status(_tr("fetching_qualities"), 0)
         self.fetch_btn.config(state="disabled")
         # جلب أوتوماتيك: لو فشل (رابط ملف من غير امتداد، أو موقع مش مدعوم)
         # مفيش نافذة خطأ — الرابط جاهز والتحميل نفسه هيشتغل
@@ -1350,13 +1940,13 @@ class DownloadManagerApp:
             self._job_counter += 1
             job_id = self._job_counter
         if format_code is None:
-            quality_label = "تلقائي (أفضل جودة)"
+            quality_label = _tr("auto_best")
             format_code = ("bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
                            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best")
         job = {
             "id": job_id, "url": url, "quality": quality_label,
             "format_code": format_code, "status": "waiting", "progress": 0.0,
-            "status_text": "في الانتظار", "attempts": 0, "title": url[:60],
+            "status_text": _tr("waiting"), "attempts": 0, "title": url[:60],
             "error": "", "removed": False, "pause_event": threading.Event(),
         }
         with self._queue_lock:
@@ -1369,7 +1959,7 @@ class DownloadManagerApp:
                 setattr(self, "_shutdown_when_done", False),
                 setattr(self, "_shutdown_armed_done", False),
                 self.update_status(
-                    "اتلغى إطفاء الجهاز عشان اتضاف تحميل جديد", 0)))
+                    _tr("shutdown_cancelled_new_job"), 0)))
         self._persist_queue()
         self._refresh_queue_ui()
         return job
@@ -1394,7 +1984,7 @@ class DownloadManagerApp:
                         if not job["removed"] and job["status"] == "waiting":
                             # نحجز المهمة فوراً عشان ما تتاخدش مرتين
                             job["status"] = "downloading"
-                            job["status_text"] = "جاري التحميل..."
+                            job["status_text"] = _tr("downloading")
                             self._active_jobs.add(job["id"])
                             to_start.append(job)
                             slots -= 1
@@ -1417,7 +2007,7 @@ class DownloadManagerApp:
             self._active_jobs.add(job["id"])
         job["attempts"] += 1
         job["status"] = "downloading"
-        job["status_text"] = "جاري التحميل..."
+        job["status_text"] = _tr("downloading")
         job["pause_event"].clear()
         self._refresh_queue_ui()
         # تحديد المهمة الشغالة في القايمة عشان أزرار الإيقاف/المتابعة تشتغل
@@ -1432,25 +2022,27 @@ class DownloadManagerApp:
                 return
             job["status"] = "done"
             job["progress"] = 100.0
-            job["status_text"] = "اكتمل ✅"
+            job["status_text"] = _tr("completed_status")
             # تحميل اكتمل — لو إطفاء الجهاز مفعّل، ده اللي بيجهّزه
             self._shutdown_armed_done = True
-            self.update_status(f"اكتمل ✅: {job['title']}", 100)
+            self.update_status(_tr("completed_title", title=job["title"]), 100)
             # لو الملف مضغوط والفك التلقائي شغال، يتفك في الخلفية
             self._maybe_auto_extract(job)
         except _Paused:
             if job["removed"]:
                 return
             job["status"] = "paused"
-            job["status_text"] = "متوقف مؤقتاً ⏸"
-            self.update_status("تم الإيقاف المؤقت", job["progress"])
+            job["status_text"] = _tr("paused_status")
+            self.update_status(_tr("paused_msg"), job["progress"])
         except Exception as e:
             if job["removed"]:
                 return
             job["error"] = str(e)
             if job["attempts"] < self.MAX_ATTEMPTS:
                 job["status"] = "retrying"
-                job["status_text"] = f"إعادة محاولة ({job['attempts']}/{self.MAX_ATTEMPTS})..."
+                job["status_text"] = _tr(
+                    "retrying", attempt=job["attempts"],
+                    max=self.MAX_ATTEMPTS)
                 self._refresh_queue_ui()
                 # الانتظار قبل إعادة المحاولة في خيط جانبي عشان ما يحجزش
                 # مكان تحميل متزامن على الفاضي
@@ -1458,14 +2050,14 @@ class DownloadManagerApp:
                     time.sleep(self.RETRY_DELAY)
                     if not job["removed"] and job["status"] == "retrying":
                         job["status"] = "waiting"
-                        job["status_text"] = "في الانتظار"
+                        job["status_text"] = _tr("waiting")
                         self._persist_queue()
                         self._refresh_queue_ui()
                 threading.Thread(target=_requeue, daemon=True).start()
             else:
                 job["status"] = "failed"
-                job["status_text"] = f"فشل ❌: {str(e)[:60]}"
-                self.update_status("فشل التحميل", job["progress"])
+                job["status_text"] = _tr("failed_status", error=str(e)[:60])
+                self.update_status(_tr("failed_msg"), job["progress"])
         finally:
             with self._queue_lock:
                 self._active_jobs.discard(job["id"])
@@ -1506,7 +2098,7 @@ class DownloadManagerApp:
         first = live_jobs[0]
         label = first["_live_text"]
         if len(active) > 1:
-            label += f" — +{len(active) - 1} تحميلات تانية شغالة"
+            label += _tr("more_active", count=len(active) - 1)
         self.update_status(label, first.get("_live_progress"))
 
     def _refresh_queue_ui(self):
@@ -1542,13 +2134,13 @@ class DownloadManagerApp:
         لو النافذة مكسّمة (maximized) مابنغيّرش حجمها عشان نحافظ على حالتها."""
         if self.queue_visible:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text="🔼 قائمة التحميلات")
+            self.queue_toggle_btn.config(text=_tr("downloads_list_up"))
             self.queue_visible = False
             if self.root.state() != "zoomed":
                 self.root.geometry("760x400")
         else:
             self.queue_tree.pack(fill="both", expand=True)
-            self.queue_toggle_btn.config(text="🔽 قائمة التحميلات")
+            self.queue_toggle_btn.config(text=_tr("downloads_list"))
             self.queue_visible = True
             if self.root.state() != "zoomed":
                 self.root.geometry("760x680")
@@ -1570,7 +2162,7 @@ class DownloadManagerApp:
             self._parts_value = 8
         # نحفظ الاختيار فوراً عشان يفضل موجود بعد قفل البرنامج وفتحه
         self._save_window_state()
-        self.update_status(f"عدد أجزاء التحميل: {self._parts_value}", 0)
+        self.update_status(_tr("parts_status", value=self._parts_value), 0)
 
     SPEED_CHOICES = (0.0, 0.5, 1.0, 2.0, 5.0, 10.0)
 
@@ -1581,8 +2173,7 @@ class DownloadManagerApp:
             self._concurrent_value = 1
         self._save_window_state()
         self.update_status(
-            f"تحميلات في نفس الوقت: {self._concurrent_value} "
-            "(بيتطبق على المهام الجديدة)", 0)
+            _tr("concurrent_status", value=self._concurrent_value), 0)
 
     def _set_speed_limit(self, value):
         """تثبيت حد السرعة من أي مكان (قائمة الملف أو صف الإعدادات)
@@ -1593,20 +2184,22 @@ class DownloadManagerApp:
             self._speed_limit_mbps = 0.0
         self._rate_limiter.set_rate(self._speed_limit_mbps * 1024 * 1024)
         if hasattr(self, "speed_combo"):
-            self.speed_combo.set("بدون حد" if self._speed_limit_mbps == 0
+            self.speed_combo.set(_tr("no_limit")
+                                 if self._speed_limit_mbps == 0
                                  else f"{self._speed_limit_mbps:g}")
         if hasattr(self, "_speed_menu_var"):
             self._speed_menu_var.set(self._speed_limit_mbps)
         self._save_window_state()
         if self._speed_limit_mbps > 0:
-            self.update_status(f"حد السرعة: {self._speed_limit_mbps:g} ميجا/ثانية", 0)
+            self.update_status(_tr("speed_status",
+                                   value=f"{self._speed_limit_mbps:g}"), 0)
         else:
-            self.update_status("حد السرعة: بدون حد", 0)
+            self.update_status(_tr("speed_status_none"), 0)
 
     def _on_speed_changed(self, event=None):
         text = self.speed_combo.get()
         try:
-            value = 0.0 if text == "بدون حد" else float(text)
+            value = 0.0 if text in ("بدون حد", "No limit") else float(text)
         except (TypeError, ValueError):
             value = 0.0
         self._set_speed_limit(value)
@@ -1617,58 +2210,52 @@ class DownloadManagerApp:
             self._ensure_category_folders()
         self._save_window_state()
         self.update_status(
-            "التصنيف التلقائي في مجلدات: شغال ✅" if self._categorize
-            else "التصنيف التلقائي: مقفول — كل حاجة في مسار الحفظ", 0)
+            _tr("categorize_on") if self._categorize
+            else _tr("categorize_off"), 0)
 
     def _on_start_minimized_changed(self):
         self._start_minimized = bool(self._start_minimized_var.get())
         self._save_window_state()
         self.update_status(
-            "البدء مصغّراً جنب الساعة: شغال ✅ — البرنامج هيفتح مستخبي "
-            "جنب الساعة" if self._start_minimized
-            else "البدء مصغّراً جنب الساعة: مقفول — النافذة هتظهر على "
-                 "سطح المكتب عند الفتح", 0)
+            _tr("start_min_on") if self._start_minimized
+            else _tr("start_min_off"), 0)
 
     def _on_auto_extract_changed(self):
         self._auto_extract = bool(self.auto_extract_var.get())
         self._save_window_state()
         self.update_status(
-            "فك الضغط التلقائي بعد التحميل: شغال ✅" if self._auto_extract
-            else "فك الضغط التلقائي: مقفول — الملفات المضغوطة هتفضل زي ما هي", 0)
+            _tr("auto_extract_on") if self._auto_extract
+            else _tr("auto_extract_off"), 0)
 
     # --- كوكيز المتصفح والبروكسي ---
-    COOKIES_CHOICES = {"بدون": "", "Chrome": "chrome", "Brave": "brave",
-                       "Edge": "edge", "Firefox": "firefox"}
+    COOKIES_CHOICES = {"بدون": "", "None": "", "Chrome": "chrome",
+                       "Brave": "brave", "Edge": "edge",
+                       "Firefox": "firefox"}
 
     def _on_cookies_changed(self, event=None):
         label = self.cookies_combo.get()
         self._cookies_browser = self.COOKIES_CHOICES.get(label, "")
         self._update_state(cookies_browser=self._cookies_browser)
         if self._cookies_browser:
-            self.update_status(
-                f"كوكيز المتصفح: {label} ✅ — للمواقع اللي محتاجة تسجيل دخول. "
-                "لو فشل جلب الجودات اقفل المتصفح وجرّب تاني", 0)
+            self.update_status(_tr("cookies_status", label=label), 0)
         else:
-            self.update_status("كوكيز المتصفح: بدون", 0)
+            self.update_status(_tr("cookies_none"), 0)
 
     def _apply_proxy(self):
         value = self.proxy_entry.get().strip()
         if value and not re.fullmatch(
                 r"(https?|socks5h?|socks4)://[^\s/]+(:\d+)?(/\S*)?", value):
-            messagebox.showwarning(
-                "تنبيه",
-                "صيغة البروكسي غلط.\n"
-                "اكتبه زي: http://127.0.0.1:8080\n"
-                "أو: socks5://127.0.0.1:1080\n"
-                "أو سيب الخانة فاضية لو مش عايز بروكسي.")
+            messagebox.showwarning(_tr("notice"),
+                                   _tr("proxy_invalid_msg"))
             self.proxy_entry.delete(0, tk.END)
             self.proxy_entry.insert(0, self._proxy)
-            self.update_status("صيغة البروكسي غلط — ما اتطبقش", 0)
+            self.update_status(_tr("proxy_invalid_status"), 0)
             return
         self._proxy = value
         self._update_state(proxy=value)
         self.update_status(
-            f"البروكسي: {value} ✅" if value else "البروكسي: بدون", 0)
+            _tr("proxy_status", value=value) if value
+            else _tr("proxy_none"), 0)
 
     def _ydl_network_opts(self):
         """خيارات الشبكة لأداة الفيديو: كوكيز المتصفح والبروكسي لو مفعّلين."""
@@ -1697,9 +2284,7 @@ class DownloadManagerApp:
         except Exception:
             if not self._cookies_browser:
                 raise
-            self.update_status(
-                "تعذر استخدام كوكيز المتصفح (اقفله وجرّب تاني) "
-                "— كملنا من غيرها", 0)
+            self.update_status(_tr("cookies_failed"), 0)
             opts.pop("cookiesfrombrowser", None)
             with yt_dlp.YoutubeDL(opts) as ydl:
                 return ydl.extract_info(url, download=False)
@@ -1715,9 +2300,7 @@ class DownloadManagerApp:
         except Exception:
             if "cookiesfrombrowser" not in ydl_opts:
                 raise
-            self.update_status(
-                "تعذر استخدام كوكيز المتصفح (اقفله وجرّب تاني) "
-                "— كملنا من غيرها", 0)
+            self.update_status(_tr("cookies_failed"), 0)
             retry_opts = dict(ydl_opts)
             retry_opts.pop("cookiesfrombrowser", None)
             with yt_dlp.YoutubeDL(retry_opts) as ydl:
@@ -1730,13 +2313,11 @@ class DownloadManagerApp:
             # لازم تحميل يكتمل بعد التفعيل — قائمة فاضية أو مكتملة
             # أصلاً ما تطفيش الجهاز
             self._shutdown_armed_done = False
-            self.update_status(
-                "إطفاء الجهاز بعد انتهاء التحميلات: مفعّل ✅ "
-                "(هيظهر عدّ تنازلي 60 ثانية تقدر تلغيه)", 0)
+            self.update_status(_tr("shutdown_on"), 0)
             self._maybe_shutdown()
         else:
             self._cancel_shutdown_countdown(silent=True)
-            self.update_status("إطفاء الجهاز بعد انتهاء التحميلات: مقفول", 0)
+            self.update_status(_tr("shutdown_off"), 0)
 
     def _maybe_shutdown(self):
         """يبدأ عدّ الإطفاء التنازلي بس لو: الاختيار مفعّل، وفيه تحميل
@@ -1775,9 +2356,8 @@ class DownloadManagerApp:
             self._execute_shutdown()
             return
         self.update_status(
-            f"اكتملت التحميلات ✅ — هيتم إطفاء الجهاز بعد "
-            f"{self._shutdown_seconds_left} ثانية "
-            "(دوس «إلغاء الإطفاء» لو عايز توقفه)", 100)
+            _tr("shutdown_countdown",
+                seconds=self._shutdown_seconds_left), 100)
         self._shutdown_seconds_left -= 1
         self._shutdown_after_id = self.root.after(1000, self._shutdown_tick)
 
@@ -1797,14 +2377,14 @@ class DownloadManagerApp:
             self.shutdown_var.set(False)
             self._shutdown_when_done = False
             self._shutdown_armed_done = False
-            self.update_status("اتلغى إطفاء الجهاز ✅", 0)
+            self.update_status(_tr("shutdown_cancelled"), 0)
 
     @staticmethod
     def _shutdown_command(platform=None):
         platform = platform or sys.platform
         if platform == "win32":
             return ["shutdown", "/s", "/t", "10",
-                    "/c", "Mini IDM: اكتملت التحميلات"]
+                    "/c", _tr("shutdown_comment")]
         if platform == "darwin":
             return ["osascript", "-e",
                     'tell app "System Events" to shut down']
@@ -1818,14 +2398,14 @@ class DownloadManagerApp:
         self._persist_queue()
         try:
             subprocess.Popen(self._shutdown_command())
-            self.update_status("جاري إطفاء الجهاز...", 100)
+            self.update_status(_tr("shutting_down"), 100)
         except Exception:
             # لينكس من غير صلاحيات systemctl — نجرب shutdown العادية
             try:
                 subprocess.Popen(["shutdown", "-h", "now"])
-                self.update_status("جاري إطفاء الجهاز...", 100)
+                self.update_status(_tr("shutting_down"), 100)
             except Exception as e:
-                self.update_status(f"معرفتش أطفي الجهاز: {e}", 0)
+                self.update_status(_tr("shutdown_failed", error=e), 0)
 
     # --- لصق روابط متعددة مرة واحدة ---
     @staticmethod
@@ -1858,18 +2438,18 @@ class DownloadManagerApp:
         return added, skipped
 
     def _batch_summary(self, added, skipped, urls):
-        parts = [f"اتضاف {added} رابط للطابور"]
+        parts = [_tr("batch_added", added=added)]
         if skipped:
-            parts.append(f"واتخطى {skipped} (مكرر أو موجود أصلاً)")
+            parts.append(_tr("batch_skipped", skipped=skipped))
         if any(not self._looks_like_direct_file(u) for u in urls):
-            parts.append("الفيديوهات هتنزل بأفضل جودة تلقائياً")
+            parts.append(_tr("batch_best"))
         self.update_status(" — ".join(parts), 0)
 
     def _show_batch_dialog(self):
         """نافذة لصق روابط كتير مرة واحدة (رابط في كل سطر)."""
         win = tk.Toplevel(self.root)
-        win.title("روابط متعددة")
-        ttk.Label(win, text="الصق الروابط هنا (رابط في كل سطر):").pack(
+        win.title(_tr("batch_title"))
+        ttk.Label(win, text=_tr("batch_label")).pack(
             padx=15, pady=(12, 5), anchor="w")
         text_box = tk.Text(win, width=70, height=12)
         text_box.pack(padx=15, fill="both", expand=True)
@@ -1886,7 +2466,7 @@ class DownloadManagerApp:
             urls = self._extract_urls(text_box.get("1.0", tk.END))
             if not urls:
                 messagebox.showwarning(
-                    "تنبيه", "مفيش روابط صالحة في النص ده.", parent=win)
+                    _tr("notice"), _tr("batch_none"), parent=win)
                 return
             added, skipped = self._add_urls_batch(urls)
             win.destroy()
@@ -1894,9 +2474,9 @@ class DownloadManagerApp:
 
         btns = ttk.Frame(win)
         btns.pack(pady=12)
-        ttk.Button(btns, text="⬇ إضافة الكل", command=_confirm).pack(
+        ttk.Button(btns, text=_tr("batch_add_all"), command=_confirm).pack(
             side="left", padx=5)
-        ttk.Button(btns, text="إلغاء", command=win.destroy).pack(
+        ttk.Button(btns, text=_tr("cancel"), command=win.destroy).pack(
             side="left", padx=5)
         win.transient(self.root)
         win.grab_set()
@@ -1939,6 +2519,7 @@ class DownloadManagerApp:
                 categorize=self._categorize,
                 auto_extract=self._auto_extract,
                 start_minimized=self._start_minimized,
+                language=self.language,
                 save_path=self.save_path,
             )
         except Exception:
@@ -1985,20 +2566,21 @@ class DownloadManagerApp:
             except (TypeError, ValueError):
                 progress = 0.0
             if status == "done":
-                job_status, status_text, progress = "done", "اكتمل ✅", 100.0
+                job_status, status_text, progress = "done", _tr("completed_status"), 100.0
             elif status == "failed":
                 job_status = "failed"
-                status_text = "فشل ❌: " + str(entry.get("error") or "")[:60]
+                status_text = _tr("failed_status",
+                                   error=str(entry.get("error") or "")[:60])
             else:
                 job_status = "paused"
-                status_text = "متوقف مؤقتاً ⏸ — دوس متابعة عشان يكمل"
+                status_text = _tr("restored_paused")
                 restored_unfinished += 1
             with self._queue_lock:
                 self._job_counter += 1
                 job_id = self._job_counter
                 self.jobs.append({
                     "id": job_id, "url": url,
-                    "quality": entry.get("quality") or "تلقائي (أفضل جودة)",
+                    "quality": entry.get("quality") or _tr("auto_best"),
                     "format_code": entry.get("format_code") or (
                         "bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/"
                         "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best"),
@@ -2013,8 +2595,7 @@ class DownloadManagerApp:
             self._refresh_queue_ui()
         if restored_unfinished:
             self.update_status(
-                f"رجعنا {restored_unfinished} تحميل ما كملش من الجلسة اللي فاتت "
-                "— حدد التحميل ودوس ▶ متابعة عشان يكمل من مكان ما وقف", 0)
+                _tr("restored_msg", count=restored_unfinished), 0)
 
     def _apply_saved_state(self):
         saved = self._load_window_state()
@@ -2032,7 +2613,8 @@ class DownloadManagerApp:
             self.concurrent_combo.set(str(self._concurrent_value))
         if saved.get("speed_limit_mbps") in self.SPEED_CHOICES:
             self._speed_limit_mbps = float(saved["speed_limit_mbps"])
-            self.speed_combo.set("بدون حد" if self._speed_limit_mbps == 0
+            self.speed_combo.set(_tr("no_limit")
+                                 if self._speed_limit_mbps == 0
                                  else f"{self._speed_limit_mbps:g}")
             if hasattr(self, "_speed_menu_var"):
                 self._speed_menu_var.set(self._speed_limit_mbps)
@@ -2049,17 +2631,20 @@ class DownloadManagerApp:
                 self._start_minimized_var.set(self._start_minimized)
         if saved.get("cookies_browser") in self.COOKIES_CHOICES.values():
             self._cookies_browser = saved["cookies_browser"]
-            for label, value in self.COOKIES_CHOICES.items():
-                if value == self._cookies_browser:
-                    self.cookies_combo.set(label)
-                    break
+            if not self._cookies_browser:
+                self.cookies_combo.set(_tr("none"))
+            else:
+                for label, value in self.COOKIES_CHOICES.items():
+                    if value == self._cookies_browser:
+                        self.cookies_combo.set(label)
+                        break
         if isinstance(saved.get("proxy"), str) and saved["proxy"]:
             self._proxy = saved["proxy"]
             self.proxy_entry.delete(0, tk.END)
             self.proxy_entry.insert(0, self._proxy)
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text="🔼 قائمة التحميلات")
+            self.queue_toggle_btn.config(text=_tr("downloads_list_up"))
             self.queue_visible = False
         if saved.get("zoomed"):
             try:
@@ -2108,10 +2693,7 @@ class DownloadManagerApp:
         if not _TRAY_AVAILABLE:
             return
         try:
-            menu = pystray.Menu(
-                pystray.MenuItem("فتح البرنامج", self._tray_open, default=True),
-                pystray.MenuItem("إغلاق البرنامج", self._tray_exit),
-            )
+            menu = self._tray_menu()
             # العنوان ASCII بس: بعض الأنظمة بتشفّر اسم الأيقونة latin-1
             # وبتقع مع العربي أو الشرطة الطويلة
             self._tray_icon = pystray.Icon(
@@ -2119,6 +2701,14 @@ class DownloadManagerApp:
             self._tray_icon.run_detached()
         except Exception:
             self._tray_icon = None
+
+    def _tray_menu(self):
+        """قايمة أيقونة الساعة باللغة الحالية."""
+        return pystray.Menu(
+            pystray.MenuItem(_tr("tray_open"), self._tray_open,
+                             default=True),
+            pystray.MenuItem(_tr("tray_exit"), self._tray_exit),
+        )
 
     def _tray_open(self, icon=None, item=None):
         # بيتنادى من خيط الأيقونة — نرجع لخيط الواجهة
@@ -2157,15 +2747,15 @@ class DownloadManagerApp:
                 if self.autostart_var.get():
                     winreg.SetValueEx(key, self._AUTOSTART_NAME, 0,
                                       winreg.REG_SZ, self._autostart_command())
-                    self.update_status("التشغيل مع ويندوز: شغال ✅")
+                    self.update_status(_tr("autostart_on"))
                 else:
                     try:
                         winreg.DeleteValue(key, self._AUTOSTART_NAME)
                     except FileNotFoundError:
                         pass
-                    self.update_status("التشغيل مع ويندوز: مقفول")
+                    self.update_status(_tr("autostart_off"))
         except Exception:
-            self.update_status("معرفتش أغيّر إعداد التشغيل مع ويندوز")
+            self.update_status(_tr("autostart_failed"))
             self.autostart_var.set(self._autostart_enabled())
 
     # --- أزرار التحكم في القايمة ---
@@ -2188,18 +2778,18 @@ class DownloadManagerApp:
         job = self._selected_job() or self._active_job
         if not job:
             # مفيش تحميل شغال — نصفّر الشريط عشان مايبانش إن فيه تحميل ماشي
-            self.update_status("مفيش تحميل شغال دلوقتي عشان يتوقف", 0)
+            self.update_status(_tr("no_active_pause"), 0)
             return
         if job["status"] == "downloading":
             job["pause_event"].set()
-            self.update_status(f"جاري إيقاف التحميل: {job['title'][:40]}...", None)
+            self.update_status(_tr("pausing", title=job["title"][:40]), None)
         elif job["status"] == "waiting":
             job["status"] = "paused"
-            job["status_text"] = "متوقف مؤقتاً ⏸"
+            job["status_text"] = _tr("paused_status")
             self._persist_queue()
             self._refresh_queue_ui()
         else:
-            self.update_status("التحميل ده مش شغال دلوقتي", None)
+            self.update_status(_tr("not_downloading"), None)
 
     def resume_selected(self):
         # من غير تحديد: يكمّل أول تحميل متوقف
@@ -2212,14 +2802,14 @@ class DownloadManagerApp:
                         break
         if not job:
             # مفيش تحميل متوقف — نصفّر الشريط عشان مايبانش إن فيه تحميل ماشي
-            self.update_status("مفيش تحميل متوقف عشان يكمّل", 0)
+            self.update_status(_tr("no_paused"), 0)
             return
         if job["status"] in ("paused", "failed"):
             job["attempts"] = 0
             job["error"] = ""
             job["pause_event"].clear()
             job["status"] = "waiting"
-            job["status_text"] = "في الانتظار"
+            job["status_text"] = _tr("waiting")
             self._persist_queue()
             self._refresh_queue_ui()
 
@@ -2232,7 +2822,7 @@ class DownloadManagerApp:
         if not job:
             if not self.queue_visible:
                 self.toggle_queue()
-            self.update_status("حدد التحميل من القايمة الأول وبعدين دوس حذف", 0)
+            self.update_status(_tr("select_first_delete"), 0)
             return
         job["removed"] = True
         if job["status"] == "downloading":
@@ -2241,7 +2831,7 @@ class DownloadManagerApp:
             self.jobs = [j for j in self.jobs if j is not job]
         self._persist_queue()
         self._refresh_queue_ui()
-        self.update_status("تم حذف التحميل من القايمة", 0)
+        self.update_status(_tr("deleted_msg"), 0)
 
     def clear_finished(self):
         with self._queue_lock:
@@ -2252,20 +2842,20 @@ class DownloadManagerApp:
         self._persist_queue()
         self._refresh_queue_ui()
         if removed:
-            self.update_status(f"تم مسح {removed} من التحميلات المكتملة", 0)
+            self.update_status(_tr("cleared_msg", count=removed), 0)
         else:
-            self.update_status("مفيش تحميلات مكتملة أو فاشلة عشان تتمسح", 0)
+            self.update_status(_tr("nothing_clear"), 0)
 
     # --- جلب الجودات (أي موقع فيديو مدعوم) ---
     def _format_size(self, size):
         """يحوّل حجم بالبايت لنص عربي مختصر: 'حوالي 245 ميجا'."""
         if not size or size <= 0:
-            return "الحجم غير معروف"
+            return _tr("size_unknown")
         if size >= 1024 * 1024:
-            return f"حوالي {size / 1024 / 1024:.0f} ميجا"
+            return _tr("size_mb", value=f"{size / 1024 / 1024:.0f}")
         if size >= 1024:
-            return f"حوالي {size / 1024:.0f} كيلو"
-        return f"حوالي {size} بايت"
+            return _tr("size_kb", value=f"{size / 1024:.0f}")
+        return _tr("size_bytes", value=size)
 
     def _fetch_format_options(self, url):
         """يجلب الجودات المتاحة مع الحجم التقريبي لكل جودة.
@@ -2313,14 +2903,15 @@ class DownloadManagerApp:
             for h in sorted(by_height, reverse=True):
                 vf = by_height[h]
                 vsize = vf.get("filesize") or vf.get("filesize_approx") or 0
-                label = f"فيديو - {h}p"
+                label = _tr("quality_video_label", height=h)
                 # اختيار صيغة فيديو وصوت متوافقة مع مشغل ويندوز وجميع الأجهزة
                 code = (f"bestvideo[height<={h}][vcodec^=avc1]+bestaudio[ext=m4a]/"
                         f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
                         f"bestvideo[height<={h}]+bestaudio/best[height<={h}]")
                 options.append((label, code, self._format_size(vsize + audio_size)))
 
-            options.append(("صوت فقط (أفضل جودة)", "bestaudio[ext=m4a]/bestaudio/best",
+            options.append((_tr("quality_audio_only"),
+                            "bestaudio[ext=m4a]/bestaudio/best",
                             self._format_size(audio_size)))
             return info.get("title", ""), options
         except Exception:
@@ -2329,14 +2920,14 @@ class DownloadManagerApp:
     def start_fetch_qualities(self):
         url = self.url_entry.get().strip()
         if not url:
-            messagebox.showwarning("تنبيه", "الرجاء إدخال الرابط أولاً.")
+            messagebox.showwarning(_tr("notice"), _tr("enter_link_first"))
             return
         if self._looks_like_direct_file(url):
-            messagebox.showinfo("معلومة", "هذا رابط ملف مباشر، يمكنك الضغط على (بدء التحميل) مباشرة.")
+            messagebox.showinfo(_tr("info"), _tr("direct_link_info"))
             return
 
         self.fetch_btn.config(state="disabled")
-        self.update_status("جاري جلب الجودات المتاحة...", 0)
+        self.update_status(_tr("fetching_qualities"), 0)
         self._pending_fetch_url = url
         threading.Thread(target=self._fetch_media_qualities, args=(url,), daemon=True).start()
 
@@ -2351,10 +2942,10 @@ class DownloadManagerApp:
             self.root.after(0, lambda: self.fetch_btn.config(state="normal"))
             if show_error:
                 # المستخدم دوس "جلب الجودات" بنفسه — نوريه الخطأ في نافذة
-                self.update_status("فشل في جلب الجودات")
+                self.update_status(_tr("fetch_failed_status"))
                 self.root.after(
                     0, lambda: messagebox.showerror(
-                        "خطأ", "حدث خطأ أثناء جلب الجودات:\nتعذر الوصول للفيديو أو الموقع غير مدعوم"))
+                        _tr("error"), _tr("fetch_failed_msg")))
             else:
                 # جلب أوتوماتيك من الإضافة: من غير نافذة خطأ — ممكن يكون
                 # رابط ملف مباشر من غير امتداد (زي رابط ZIP من GitHub)،
@@ -2365,7 +2956,7 @@ class DownloadManagerApp:
                     self.quality_combo["values"] = []
                     self.quality_combo.set("")
                 self.root.after(0, _clear_combo)
-                self.update_status("وصل رابط من المتصفح — دوس بدء التحميل", 0)
+                self.update_status(_tr("link_received_press"), 0)
             return
 
         self.available_qualities.clear()
@@ -2381,7 +2972,7 @@ class DownloadManagerApp:
             if display:
                 self.quality_combo.current(0)
             self.fetch_btn.config(state="normal")
-            self.update_status(f"تم جلب الجودات للفيديو: {title[:45]}...")
+            self.update_status(_tr("fetched_qualities", title=title[:45]))
 
         self.root.after(0, update_combo)
 
@@ -2394,12 +2985,13 @@ class DownloadManagerApp:
             return
         self._quality_dialog_open = True
         win = tk.Toplevel(self.root)
-        win.title("اختر جودة التحميل")
+        win.title(_tr("quality_dialog_title"))
         win.resizable(False, False)
 
-        head = f"الفيديو: {title[:60]}" if title else "اختر جودة التحميل:"
+        head = (_tr("quality_dialog_head", title=title[:60]) if title
+                else _tr("quality_dialog_choose"))
         ttk.Label(win, text=head, wraplength=420).pack(padx=15, pady=(12, 5), anchor="w")
-        ttk.Label(win, text="الجودة (مع الحجم التقريبي):").pack(padx=15, anchor="w")
+        ttk.Label(win, text=_tr("quality_dialog_label")).pack(padx=15, anchor="w")
 
         var = tk.StringVar(value=options[0][0])
         for label, _code, size_text in options:
@@ -2420,8 +3012,8 @@ class DownloadManagerApp:
 
         btns = ttk.Frame(win)
         btns.pack(pady=12)
-        ttk.Button(btns, text="⬇ تحميل", command=_confirm).pack(side="left", padx=5)
-        ttk.Button(btns, text="إلغاء", command=_close).pack(side="left", padx=5)
+        ttk.Button(btns, text=_tr("download_dialog_btn"), command=_confirm).pack(side="left", padx=5)
+        ttk.Button(btns, text=_tr("cancel"), command=_close).pack(side="left", padx=5)
         win.protocol("WM_DELETE_WINDOW", _close)
         win.transient(self.root)
         win.grab_set()
@@ -2436,7 +3028,7 @@ class DownloadManagerApp:
             self.download_btn.config(state="normal")
             if not options:
                 self._new_job(url)
-                self.update_status("تعذر جلب الجودات — جاري التحميل بأفضل جودة", 0)
+                self.update_status(_tr("fetch_failed_best"), 0)
                 return
             self._show_quality_dialog(
                 url, title, options,
@@ -2459,13 +3051,13 @@ class DownloadManagerApp:
         self.quality_combo.set(shown_picked)
         self._new_job(url, label, code)
         self.url_entry.delete(0, tk.END)
-        self.update_status(f"تمت الإضافة إلى الطابور: {label}", 0)
+        self.update_status(_tr("added_queue_label", label=label), 0)
 
     # --- بدء التحميل (إضافة للطابور) ---
     def start_download(self):
         url = self.url_entry.get().strip()
         if not url:
-            messagebox.showwarning("تنبيه", "الرجاء إدخال رابط التحميل.")
+            messagebox.showwarning(_tr("notice"), _tr("enter_download_link"))
             return
         # كذا رابط في الخانة مرة واحدة — يتضافوا كلهم للطابور
         urls = self._extract_urls(url)
@@ -2478,7 +3070,7 @@ class DownloadManagerApp:
         if self._looks_like_direct_file(url):
             self._new_job(url)
             self.url_entry.delete(0, tk.END)
-            self.update_status("تمت الإضافة إلى الطابور", 0)
+            self.update_status(_tr("added_queue"), 0)
             return
         # جودة مختارة بالفعل من "جلب الجودات" لنفس الرابط — نزّل على طول من غير سؤال
         quality_label = self.quality_combo.get()
@@ -2486,11 +3078,11 @@ class DownloadManagerApp:
         if format_code is not None and self._qualities_url == url:
             self._new_job(url, quality_label, format_code)
             self.url_entry.delete(0, tk.END)
-            self.update_status("تمت الإضافة إلى الطابور", 0)
+            self.update_status(_tr("added_queue"), 0)
             return
         # غير كده: نافذة اختيار الجودة زي IDM قبل ما التحميل يبدأ
         self.download_btn.config(state="disabled")
-        self.update_status("جاري جلب الجودات المتاحة...", 0)
+        self.update_status(_tr("fetching_qualities"), 0)
         threading.Thread(target=self._download_with_quality_dialog, args=(url,),
                          daemon=True).start()
 
@@ -2541,10 +3133,7 @@ class DownloadManagerApp:
     def _download_media(self, job):
         url = job["url"]
         if self._is_playlist_or_channel_url(url):
-            raise RuntimeError(
-                "الرابط ده رابط قايمة تشغيل أو قناة، مش فيديو واحد.\n"
-                "افتح الفيديو نفسه في المتصفح وخد رابطه، أو دوس زرار "
-                "التحميل فوق الفيديو وهو شغال.")
+            raise RuntimeError(_tr("playlist_error"))
         url = self._single_video_url(url)
         selected_label = job["quality"]
         format_code = job["format_code"]
@@ -2565,13 +3154,15 @@ class DownloadManagerApp:
                     # مسار الملف النهائي (بعد الدمج بيبقى .mp4) — بيتحفظ
                     # مع القائمة وبيفيد زرار فتح المجلد
                     job["filepath"] = d["filename"]
-                kind = "الصوت" if info.get("vcodec") == "none" else "الفيديو"
+                kind = _tr("kind_audio") if info.get("vcodec") == "none" \
+                    else _tr("kind_video")
                 percent = (downloaded / total * 100) if total > 0 else None
                 # أرقام yt-dlp الحقيقية: نازل كام ميجا من كام، السرعة
                 # بالميجا/ث، والوقت المتبقي — حتى لو الحجم الكلي مش معروف
                 self._set_job_progress(
                     job,
-                    _progress_line(f"جاري تحميل {kind}", downloaded, total,
+                    _progress_line(_tr("downloading_kind", kind=kind),
+                                   downloaded, total,
                                    d.get("speed"), d.get("eta")),
                     percent, live=True)
             elif d["status"] == "finished":
@@ -2587,14 +3178,15 @@ class DownloadManagerApp:
                 if d.get("status") == "started":
                     job["_merging"] = True
                     job["_merge_start"] = time.time()
-                    self._set_job_progress(job, "جاري دمج الصوت والصورة...", 100)
+                    self._set_job_progress(job, _tr("merging"), 100)
                     threading.Thread(target=self._merge_status_loop, args=(job,),
                                      daemon=True).start()
                 elif d.get("status") == "finished":
                     job["_merging"] = False
 
         # مجلد التصنيف: فيديو، أو صوت لو الاختيار صوت فقط
-        media_kind = "صوت" if (selected_label or "").startswith("صوت فقط") else "فيديو"
+        media_kind = ("صوت" if (selected_label or "").startswith(
+            ("صوت فقط", "Audio only")) else "فيديو")
         out_dir = self._target_dir(media_kind=media_kind)
         # حد السرعة للميديا بيروح لـ yt-dlp نفسه
         ratelimit = int(self._speed_limit_mbps * 1024 * 1024) \
@@ -2627,7 +3219,7 @@ class DownloadManagerApp:
                 self._ydl_download(ydl_opts, url)
             else:
                 # مفيش ffmpeg: جرّب النسخة الجاهزة (صوت+صورة في ملف واحد) بدون دمج
-                if selected_label.startswith("صوت فقط"):
+                if (selected_label or "").startswith(("صوت فقط", "Audio only")):
                     ready_format = "bestaudio[ext=m4a]/bestaudio/best"
                 else:
                     height = 720
@@ -2653,10 +3245,7 @@ class DownloadManagerApp:
                 except _Paused:
                     raise
                 except Exception:
-                    raise RuntimeError(
-                        "مفيش ffmpeg مثبّت، والفيديو ده مفيهوش نسخة جاهزة (صوت+صورة مع بعض).\n"
-                        "ثبّت ffmpeg بالأمر: winget install Gyan.FFmpeg"
-                    )
+                    raise RuntimeError(_tr("ffmpeg_missing"))
         finally:
             job["_merging"] = False
 
@@ -2664,7 +3253,7 @@ class DownloadManagerApp:
         """يحدّث سطر الحالة كل ثانيتين بوقت الدمج المنقضي لحد ما الدمج يخلص."""
         while job is not None and job.get("_merging"):
             elapsed = int(time.time() - job.get("_merge_start", time.time()))
-            text = f"جاري دمج الصوت والصورة... (مرّت {elapsed} ثانية)"
+            text = _tr("merging_elapsed", seconds=elapsed)
             self._set_job_progress(job, text, 100)
             time.sleep(2)
 
@@ -2747,7 +3336,7 @@ class DownloadManagerApp:
         except RuntimeError as e:
             if str(e) == "no-range":
                 self._set_job_progress(
-                    job, "السيرفر لا يدعم التحميل المتعدد، جاري التحميل العادي...", 0)
+                    job, _tr("direct_no_multi"), 0)
                 self._download_single_thread(job, filepath, total_size=total_size,
                                              accept_ranges=False)
                 return
@@ -2781,10 +3370,10 @@ class DownloadManagerApp:
                     expect = 0
                     for seg in segments:
                         if seg["start"] != expect or not (seg["start"] <= seg["pos"] <= seg["end"] + 1):
-                            raise ValueError("حالة تالفة")
+                            raise ValueError(_tr("corrupt_state"))
                         expect = seg["end"] + 1
                     if expect != total_size:
-                        raise ValueError("حالة تالفة")
+                        raise ValueError(_tr("corrupt_state"))
             except Exception:
                 segments = None
         if segments is None:
@@ -2844,7 +3433,8 @@ class DownloadManagerApp:
             speed = tracker.update(downloaded, now)
             self._set_job_progress(
                 job,
-                _progress_line(f"تحميل متعدد ({num_threads} أجزاء)",
+                _progress_line(_tr("multi_parts_prefix",
+                                               count=num_threads),
                                downloaded, total_size, speed,
                                tracker.eta(downloaded, total_size)),
                 percent, live=True)
@@ -2897,7 +3487,8 @@ class DownloadManagerApp:
                             raise RuntimeError("no-range")
                         response.raise_for_status()
                         if response.status_code != 206:
-                            raise RuntimeError(f"رد غير متوقع من السيرفر: {response.status_code}")
+                            raise RuntimeError(_tr("server_unexpected",
+                                                       code=response.status_code))
                         for data in response.iter_content(chunk_size=65536):
                             if job["pause_event"].is_set():
                                 raise _Paused()
@@ -2924,7 +3515,7 @@ class DownloadManagerApp:
                         with lock:
                             if seg["pos"] <= seg["end"]:
                                 # الاتصال قفل قبل ما القطعة تخلص — نعيد من موضعنا
-                                raise requests.ConnectionError("الاتصال قفل بدري")
+                                raise requests.ConnectionError(_tr("connection_closed_early"))
                         return
                     finally:
                         response.close()
@@ -2969,7 +3560,7 @@ class DownloadManagerApp:
             complete = all(seg["pos"] > seg["end"] for seg in segments)
             save_state(force=True)
         if not complete or downloaded < total_size:
-            raise RuntimeError("التحميل ما اكتملش — جرّب إعادة المحاولة")
+            raise RuntimeError(_tr("download_incomplete"))
         # اكتمل فعلاً: دلوقتي بس ياخد الاسم النهائي
         os.replace(part_path, filepath)
         try:
@@ -3033,7 +3624,8 @@ class DownloadManagerApp:
                             self._set_job_progress(
                                 job,
                                 _progress_line(
-                                    "جاري التحميل", downloaded_size, total,
+                                    _tr("single_downloading"),
+                                    downloaded_size, total,
                                     speed,
                                     tracker.eta(downloaded_size, total)),
                                 percent, live=True)

@@ -46,6 +46,9 @@ xvfb-run -a python3 tests/test_progress_info.py
 
 # البدء مصغّراً جنب الساعة: الافتراضي، الحفظ، وعدم الإخفاء من غير أيقونة
 xvfb-run -a python3 tests/test_start_minimized.py
+
+# لغة الواجهة: العربية الافتراضية، التبديل الفوري للإنجليزية، والحفظ
+xvfb-run -a python3 tests/test_language.py
 ```
 
 على ويندوز استبدل `xvfb-run -a python3` بـ `py`، مثال:
