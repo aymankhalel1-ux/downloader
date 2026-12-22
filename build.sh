@@ -46,9 +46,9 @@ echo ""
 echo "============================================"
 echo " Step 2: Installing PyInstaller + libraries..."
 echo "============================================"
-if ! python3 -m pip install --upgrade pyinstaller requests yt-dlp pysocks; then
+if ! python3 -m pip install --upgrade pyinstaller requests yt-dlp pysocks arabic-reshaper python-bidi; then
   echo "Retrying with --break-system-packages (Debian/Ubuntu)..."
-  python3 -m pip install --upgrade --break-system-packages pyinstaller requests yt-dlp pysocks
+  python3 -m pip install --upgrade --break-system-packages pyinstaller requests yt-dlp pysocks arabic-reshaper python-bidi
 fi
 
 echo ""

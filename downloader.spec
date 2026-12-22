@@ -12,13 +12,15 @@ block_cipher = None
 
 # pystray (أيقونة جنب الساعة) بيحمّل الـ backend بتاعه ديناميكياً،
 # فبنقوله لـ PyInstaller صراحة حسب نظام التشغيل اللي بيتبنى عليه
-_hiddenimports = []
+# تشكيل العربي للعرض على لينكس (arabic-reshaper + python-bidi)
+# بيتحمّلوا ديناميكياً جوه _disp() فبنصرّح بيهم صراحة
+_hiddenimports = ['arabic_reshaper', 'bidi', 'bidi.algorithm']
 if sys.platform == 'win32':
-    _hiddenimports = ['pystray._win32']
+    _hiddenimports += ['pystray._win32']
 elif sys.platform == 'darwin':
-    _hiddenimports = ['pystray._darwin']
+    _hiddenimports += ['pystray._darwin']
 else:
-    _hiddenimports = ['pystray._xorg']
+    _hiddenimports += ['pystray._xorg']
 
 # Bundle ffmpeg if present: ffmpeg.exe on Windows, ffmpeg on Linux/macOS
 ffmpeg_binaries = []

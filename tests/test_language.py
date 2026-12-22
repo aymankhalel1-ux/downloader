@@ -49,19 +49,19 @@ try:
     root.update()
     check.check("default language is Arabic", app.language == "ar")
     check.check("Arabic window title",
-                root.title() == "مدير التحميلات - Mini IDM")
+                root.title() == dl._disp("مدير التحميلات - Mini IDM"))
     check.check("Arabic buttons",
-                app.fetch_btn.cget("text") == "جلب الجودات"
-                and app.download_btn.cget("text") == "⬇ بدء التحميل")
+                app.fetch_btn.cget("text") == dl._disp("جلب الجودات")
+                and app.download_btn.cget("text") == dl._disp("⬇ بدء التحميل"))
     check.check("Arabic status", app.status_label.cget("text")
-                == "جاهز للتحميل")
+                == dl._disp("جاهز للتحميل"))
     check.check("File menu has language submenu",
-                "اللغة / Language" in menu_labels(app._file_menu)
+                dl._disp("اللغة / Language") in menu_labels(app._file_menu)
                 and menu_labels(app._language_menu)
-                == ["العربية", "English"])
+                == [dl._disp("العربية"), "English"])
     check.check("Arabic queue headings",
-                app.queue_tree.heading("#0")["text"] == "الرابط / الاسم"
-                and app.queue_tree.heading("status")["text"] == "الحالة")
+                app.queue_tree.heading("#0")["text"] == dl._disp("الرابط / الاسم")
+                and app.queue_tree.heading("status")["text"] == dl._disp("الحالة"))
     check.check("Arabic progress line unchanged",
                 dl._progress_line("جاري تحميل الفيديو", 120.5 * MB,
                                   266 * MB, 3.2 * MB, 45)
@@ -90,7 +90,7 @@ try:
     check.check("English File menu",
                 "File" not in menu_labels(app._file_menu)  # cascade label
                 and "Exit" in menu_labels(app._file_menu)
-                and "Language / اللغة" in menu_labels(app._file_menu))
+                and dl._disp("Language / اللغة") in menu_labels(app._file_menu))
     check.check("English queue headings",
                 app.queue_tree.heading("#0")["text"] == "Link / Name"
                 and app.queue_tree.heading("status")["text"] == "Status"
@@ -140,12 +140,12 @@ try:
     root.update()
     check.check("back to Arabic immediately",
                 app.language == "ar"
-                and app.fetch_btn.cget("text") == "جلب الجودات"
+                and app.fetch_btn.cget("text") == dl._disp("جلب الجودات")
                 and job["status_text"] == "في الانتظار")
     check.check("Arabic persisted", read_state().get("language") == "ar")
     check.check("quality combo back to Arabic",
                 app.quality_combo.get()
-                == "فيديو - 1080p — حوالي 30 ميجا")
+                == dl._disp("فيديو - 1080p — حوالي 30 ميجا"))
 finally:
     root.destroy()
 
@@ -168,7 +168,7 @@ try:
     root.update()
     check.check("invalid saved language -> Arabic",
                 app.language == "ar"
-                and app.fetch_btn.cget("text") == "جلب الجودات")
+                and app.fetch_btn.cget("text") == dl._disp("جلب الجودات"))
 finally:
     root.destroy()
     dl._apply_language("ar")

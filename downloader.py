@@ -463,6 +463,49 @@ def _tr(key, **fmt):
     return text
 
 
+# ================= تشكيل العربي للعرض على لينكس =================
+# مكتبة Tkinter على لينكس ما بتشكّلش الحروف العربية ولا بترتّبها من
+# اليمين لليسار، فالعربي بيظهر مقلوب ومفكك («الملف» تبان «فلملا»).
+# ويندوز بيعمل التشكيل ده لوحده. الحل: على لينكس بس، وقبل العرض
+# مباشرة، نشكّل النص بـ arabic-reshaper ونرتّبه بـ python-bidi.
+# _disp() للعرض فقط: النص الأصلي (المنطقي) هو اللي بيتخزن في حالة
+# المهام وملف الحالة وأسماء المجلدات والقيم اللي بتتقارن — التشكيل
+# ما يمسّش أي حاجة من دول. النص اللي مفيهوش عربي (إنجليزي/أرقام/
+# مسارات لاتينية) بيرجع زي ما هو، وعلى ويندوز كل حاجة زي ما هي.
+# لو المكتبتين مش متثبتين، البرنامج بيشتغل بالنص الأصلي من غير ما يقع.
+_ARABIC_RE = re.compile(
+    "[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF"
+    "\uFB50-\uFDFF\uFE70-\uFEFF]")
+_disp_libs = None  # None = لسه ما جرّبناش، False = مش متاحة
+
+
+def _disp(text, platform=None):
+    """نص جاهز للعرض في واجهة Tkinter: على لينكس بيشكّل العربي
+    ويرتّبه صح، وغير كده بيرجع النص زي ما هو بالظبط."""
+    if not isinstance(text, str) or not text:
+        return text
+    if not (platform or sys.platform).startswith("linux"):
+        return text
+    if not _ARABIC_RE.search(text):
+        return text
+    global _disp_libs
+    if _disp_libs is None:
+        try:
+            import arabic_reshaper
+            from bidi.algorithm import get_display
+            _disp_libs = (arabic_reshaper.reshape, get_display)
+        except Exception:
+            _disp_libs = False
+    if not _disp_libs:
+        return text
+    reshape, get_display = _disp_libs
+    try:
+        return "\n".join(
+            get_display(reshape(line)) if line else line
+            for line in text.split("\n"))
+    except Exception:
+        return text
+
 
 def _should_start_hidden(argv, start_minimized, tray_available):
     """يبدأ البرنامج مستخبي جنب الساعة ولا نافذته ظاهرة؟
@@ -700,7 +743,7 @@ class DownloadManagerApp:
         # لغة الواجهة من ملف الحالة قبل بناء أي حاجة — العربية افتراضياً
         self.language = _apply_language(
             self._load_window_state().get("language"))
-        self.root.title(_tr("window_title"))
+        self.root.title(_disp(_tr("window_title")))
         self.root.geometry("760x680")
         self.root.resizable(True, True)
 
@@ -805,12 +848,12 @@ class DownloadManagerApp:
         menubar = tk.Menu(self.root)
         file_menu = tk.Menu(menubar, tearoff=0)
         file_menu.add_command(
-            label=_tr("minimize_bg"),
+            label=_disp(_tr("minimize_bg")),
             command=self._minimize_to_background)
         self._start_minimized_var = tk.BooleanVar(
             value=self._start_minimized)
         file_menu.add_checkbutton(
-            label=_tr("start_minimized"),
+            label=_disp(_tr("start_minimized")),
             variable=self._start_minimized_var,
             command=self._on_start_minimized_changed)
         speed_menu = tk.Menu(file_menu, tearoff=0)
@@ -821,23 +864,23 @@ class DownloadManagerApp:
                              (_tr("speed_mb", value=5), 5.0),
                              (_tr("speed_mb", value=10), 10.0)):
             speed_menu.add_radiobutton(
-                label=label, value=value, variable=self._speed_menu_var,
+                label=_disp(label), value=value, variable=self._speed_menu_var,
                 command=lambda v=value: self._set_speed_limit(v))
-        file_menu.add_cascade(label=_tr("speed_limit_menu"), menu=speed_menu)
+        file_menu.add_cascade(label=_disp(_tr("speed_limit_menu")), menu=speed_menu)
         # اللغة: العربية (الافتراضية) أو English — التبديل فوري وبيتحفظ
         language_menu = tk.Menu(file_menu, tearoff=0)
         self._language_var = tk.StringVar(value=self.language)
         language_menu.add_radiobutton(
-            label="العربية", value="ar", variable=self._language_var,
+            label=_disp("العربية"), value="ar", variable=self._language_var,
             command=lambda: self._set_language("ar"))
         language_menu.add_radiobutton(
             label="English", value="en", variable=self._language_var,
             command=lambda: self._set_language("en"))
-        file_menu.add_cascade(label=_tr("language_menu"),
+        file_menu.add_cascade(label=_disp(_tr("language_menu")),
                               menu=language_menu)
         file_menu.add_separator()
-        file_menu.add_command(label=_tr("exit_app"), command=self._exit_app)
-        menubar.add_cascade(label=_tr("file_menu"), menu=file_menu)
+        file_menu.add_command(label=_disp(_tr("exit_app")), command=self._exit_app)
+        menubar.add_cascade(label=_disp(_tr("file_menu")), menu=file_menu)
         self.root.config(menu=menubar)
         self._file_menu = file_menu
         self._speed_menu = speed_menu
@@ -915,6 +958,14 @@ class DownloadManagerApp:
         if hasattr(self, "quality_combo"):
             quality_values = list(self.quality_combo["values"] or [])
             quality_selected = self.quality_combo.get()
+            # القيم المعروضة على لينكس مشكّلة للعرض — نرجّعها لأصلها
+            # المنطقي قبل الترجمة عشان المقارنة والترجمة يشتغلوا
+            _unshape = {_disp(k): k for k in self.available_qualities}
+            _unshape[_disp(_tr("quality_placeholder"))] = \
+                _tr("quality_placeholder")
+            quality_values = [_unshape.get(v, v) for v in quality_values]
+            quality_selected = _unshape.get(quality_selected,
+                                            quality_selected)
         fetch_state = (str(self.fetch_btn.cget("state"))
                        if hasattr(self, "fetch_btn") else "normal")
         download_state = (str(self.download_btn.cget("state"))
@@ -940,7 +991,7 @@ class DownloadManagerApp:
 
         for child in list(self.root.winfo_children()):
             child.destroy()
-        self.root.title(_tr("window_title"))
+        self.root.title(_disp(_tr("window_title")))
         self._build_ui()
 
         # استرجاع حالة الواجهة باللغة الجديدة
@@ -949,22 +1000,22 @@ class DownloadManagerApp:
         self.proxy_entry.insert(0, proxy_text)
         if quality_values:
             self.quality_combo["values"] = [
-                self._translate_quality_text(v, lang)
+                _disp(self._translate_quality_text(v, lang))
                 for v in quality_values]
-            self.quality_combo.set(
-                self._translate_quality_text(quality_selected, lang))
+            self.quality_combo.set(_disp(
+                self._translate_quality_text(quality_selected, lang)))
         elif quality_selected:
-            self.quality_combo.set(_tr("quality_placeholder"))
+            self.quality_combo.set(_disp(_tr("quality_placeholder")))
         self.parts_combo.set(str(self._parts_value))
         self.concurrent_combo.set(str(self._concurrent_value))
         self.speed_combo.set(
-            _tr("no_limit") if self._speed_limit_mbps == 0
+            _disp(_tr("no_limit")) if self._speed_limit_mbps == 0
             else f"{self._speed_limit_mbps:g}")
-        self.cookies_combo.set(
+        self.cookies_combo.set(_disp(
             _tr("none") if not self._cookies_browser else
             next((label for label, value in self.COOKIES_CHOICES.items()
                   if value == self._cookies_browser
-                  and label not in ("بدون", "None")), _tr("none")))
+                  and label not in ("بدون", "None")), _tr("none"))))
         self.categorize_var.set(self._categorize)
         self.auto_extract_var.set(self._auto_extract)
         self.shutdown_var.set(self._shutdown_when_done)
@@ -975,7 +1026,7 @@ class DownloadManagerApp:
         self.progress_bar.config(value=progress_value)
         if not queue_visible:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text=_tr("downloads_list_up"))
+            self.queue_toggle_btn.config(text=_disp(_tr("downloads_list_up")))
             self.queue_visible = False
         if zoomed:
             try:
@@ -1014,7 +1065,7 @@ class DownloadManagerApp:
         # قائمة "الملف" فوق النافذة — تصغير في الخلفية، حد السرعة، خروج نهائي
         self._build_file_menu()
         # إطار الرابط
-        url_frame = ttk.LabelFrame(self.root, text=_tr("url_frame"), padding=6)
+        url_frame = ttk.LabelFrame(self.root, text=_disp(_tr("url_frame")), padding=6)
         url_frame.pack(fill="x", padx=12, pady=(6, 2))
 
         self.url_entry = ttk.Entry(url_frame, width=55)
@@ -1023,24 +1074,24 @@ class DownloadManagerApp:
         self.url_entry.bind("<Control-v>", self._on_paste_key)
         self.url_entry.bind("<Control-V>", self._on_paste_key)
 
-        self.fetch_btn = ttk.Button(url_frame, text=_tr("fetch_qualities"), command=self.start_fetch_qualities)
+        self.fetch_btn = ttk.Button(url_frame, text=_disp(_tr("fetch_qualities")), command=self.start_fetch_qualities)
         self.fetch_btn.pack(side="right")
 
         # زر لصق: بديل مضمون لـ Ctrl+V في أي لغة كيبورد
-        self.paste_btn = ttk.Button(url_frame, text=_tr("paste"), command=self.paste_url)
+        self.paste_btn = ttk.Button(url_frame, text=_disp(_tr("paste")), command=self.paste_url)
         self.paste_btn.pack(side="right", padx=(0, 5))
 
         # إطار اختيار الجودة (لليوتيوب)
         quality_frame = ttk.Frame(self.root, padding=(12, 2))
         quality_frame.pack(fill="x")
 
-        ttk.Label(quality_frame, text=_tr("quality_label")).pack(side="left", padx=(0, 10))
+        ttk.Label(quality_frame, text=_disp(_tr("quality_label"))).pack(side="left", padx=(0, 10))
         self.quality_combo = ttk.Combobox(quality_frame, state="readonly", width=35)
-        self.quality_combo.set(_tr("quality_placeholder"))
+        self.quality_combo.set(_disp(_tr("quality_placeholder")))
         self.quality_combo.pack(side="left", fill="x", expand=True)
 
         # عدد أجزاء التحميل المتوازي — أكثر = أسرع مع سيرفرات بتحدد سرعة الاتصال
-        ttk.Label(quality_frame, text=_tr("parts_label")).pack(side="left", padx=(15, 5))
+        ttk.Label(quality_frame, text=_disp(_tr("parts_label"))).pack(side="left", padx=(15, 5))
         self.parts_combo = ttk.Combobox(quality_frame, state="readonly", width=5,
                                         values=("4", "8", "16", "32"))
         self.parts_combo.set("8")
@@ -1051,23 +1102,23 @@ class DownloadManagerApp:
         settings_frame = ttk.Frame(self.root, padding=(12, 0))
         settings_frame.pack(fill="x")
 
-        ttk.Label(settings_frame, text=_tr("concurrent_label")).pack(side="left", padx=(0, 5))
+        ttk.Label(settings_frame, text=_disp(_tr("concurrent_label"))).pack(side="left", padx=(0, 5))
         self.concurrent_combo = ttk.Combobox(settings_frame, state="readonly", width=4,
                                              values=("1", "2", "3"))
         self.concurrent_combo.set("1")
         self.concurrent_combo.pack(side="left", padx=(0, 15))
         self.concurrent_combo.bind("<<ComboboxSelected>>", self._on_concurrent_changed)
 
-        ttk.Label(settings_frame, text=_tr("speed_limit_label")).pack(side="left", padx=(0, 5))
+        ttk.Label(settings_frame, text=_disp(_tr("speed_limit_label"))).pack(side="left", padx=(0, 5))
         self.speed_combo = ttk.Combobox(
             settings_frame, state="readonly", width=9,
-            values=(_tr("no_limit"), "0.5", "1", "2", "5", "10"))
-        self.speed_combo.set(_tr("no_limit"))
+            values=(_disp(_tr("no_limit")), "0.5", "1", "2", "5", "10"))
+        self.speed_combo.set(_disp(_tr("no_limit")))
         self.speed_combo.pack(side="left", padx=(0, 15))
         self.speed_combo.bind("<<ComboboxSelected>>", self._on_speed_changed)
 
         self.categorize_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(settings_frame, text=_tr("categorize"),
+        ttk.Checkbutton(settings_frame, text=_disp(_tr("categorize")),
                         variable=self.categorize_var,
                         command=self._on_categorize_changed).pack(side="left")
 
@@ -1077,77 +1128,77 @@ class DownloadManagerApp:
         self.shutdown_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             shutdown_frame,
-            text=_tr("shutdown_after"),
+            text=_disp(_tr("shutdown_after")),
             variable=self.shutdown_var,
             command=self._on_shutdown_toggle).pack(side="left", padx=(0, 10))
         self.cancel_shutdown_btn = ttk.Button(
-            shutdown_frame, text=_tr("cancel_shutdown"), state="disabled",
+            shutdown_frame, text=_disp(_tr("cancel_shutdown")), state="disabled",
             command=self._cancel_shutdown_countdown)
         self.cancel_shutdown_btn.pack(side="left", padx=(0, 15))
         # فك الضغط التلقائي: الملف المضغوط يتفك لوحده بعد ما ينزل
         self.auto_extract_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             shutdown_frame,
-            text=_tr("auto_extract"),
+            text=_disp(_tr("auto_extract")),
             variable=self.auto_extract_var,
             command=self._on_auto_extract_changed).pack(side="left")
 
         # كوكيز المتصفح (للمواقع اللي محتاجة تسجيل دخول) + بروكسي اختياري
         network_frame = ttk.Frame(self.root, padding=(12, 2))
         network_frame.pack(fill="x")
-        ttk.Label(network_frame, text=_tr("cookies_label")).pack(side="left", padx=(0, 5))
+        ttk.Label(network_frame, text=_disp(_tr("cookies_label"))).pack(side="left", padx=(0, 5))
         self.cookies_combo = ttk.Combobox(
             network_frame, state="readonly", width=9,
-            values=(_tr("none"), "Chrome", "Brave", "Edge", "Firefox"))
-        self.cookies_combo.set(_tr("none"))
+            values=(_disp(_tr("none")), "Chrome", "Brave", "Edge", "Firefox"))
+        self.cookies_combo.set(_disp(_tr("none")))
         self.cookies_combo.pack(side="left", padx=(0, 15))
         self.cookies_combo.bind("<<ComboboxSelected>>", self._on_cookies_changed)
-        ttk.Label(network_frame, text=_tr("proxy_label")).pack(side="left", padx=(0, 5))
+        ttk.Label(network_frame, text=_disp(_tr("proxy_label"))).pack(side="left", padx=(0, 5))
         self.proxy_entry = ttk.Entry(network_frame, width=30)
         self.proxy_entry.pack(side="left", padx=(0, 5), fill="x", expand=True)
         self.proxy_entry.bind("<Return>", lambda e: self._apply_proxy())
-        ttk.Button(network_frame, text=_tr("apply_proxy"),
+        ttk.Button(network_frame, text=_disp(_tr("apply_proxy")),
                    command=self._apply_proxy).pack(side="left")
 
         # إطار مسار الحفظ
         path_frame = ttk.Frame(self.root, padding=(12, 3))
         path_frame.pack(fill="x")
 
-        ttk.Label(path_frame, text=_tr("save_path_label")).pack(side="left", padx=(0, 10))
-        self.path_label = ttk.Label(path_frame, text=self.save_path, relief="sunken", width=42)
+        ttk.Label(path_frame, text=_disp(_tr("save_path_label"))).pack(side="left", padx=(0, 10))
+        self.path_label = ttk.Label(path_frame, text=_disp(self.save_path), relief="sunken", width=42)
         self.path_label.pack(side="left", padx=(0, 10), fill="x", expand=True)
 
-        ttk.Button(path_frame, text=_tr("change_path"), command=self.choose_directory).pack(side="right")
-        ttk.Button(path_frame, text=_tr("open_folder"), command=self.open_save_folder).pack(side="right", padx=(0, 5))
+        ttk.Button(path_frame, text=_disp(_tr("change_path")), command=self.choose_directory).pack(side="right")
+        ttk.Button(path_frame, text=_disp(_tr("open_folder")), command=self.open_save_folder).pack(side="right", padx=(0, 5))
 
         # شريط التقدم والحالة
-        progress_frame = ttk.LabelFrame(self.root, text=_tr("download_status_frame"), padding=6)
+        progress_frame = ttk.LabelFrame(self.root, text=_disp(_tr("download_status_frame")), padding=6)
         progress_frame.pack(fill="x", padx=12, pady=(3, 2))
 
         self.progress_bar = ttk.Progressbar(progress_frame, orient="horizontal", length=540, mode="determinate")
         self.progress_bar.pack(fill="x", pady=(0, 2))
 
-        self.status_label = ttk.Label(progress_frame, text=_tr("ready"))
+        self.status_label = ttk.Label(progress_frame, text=_disp(_tr("ready")))
         self.status_label.pack()
 
         # أزرار الطابور
         queue_btn_frame = ttk.Frame(self.root, padding=(12, 2))
         queue_btn_frame.pack(fill="x")
 
-        self.download_btn = ttk.Button(queue_btn_frame, text=_tr("start_download"),
+        self.download_btn = ttk.Button(queue_btn_frame, text=_disp(_tr("start_download")),
                                        command=self.start_download)
         self.download_btn.pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text=_tr("pause"),
+        ttk.Button(queue_btn_frame, text=_disp(_tr("pause")),
                    command=self.pause_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text=_tr("resume"),
+        ttk.Button(queue_btn_frame, text=_disp(_tr("resume")),
                    command=self.resume_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text=_tr("retry"),
+        ttk.Button(queue_btn_frame, text=_disp(_tr("retry")),
                    command=self.retry_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text=_tr("delete"),
+        ttk.Button(queue_btn_frame, text=_disp(_tr("delete")),
                    command=self.delete_selected).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text=_tr("clear_done"),
+        ttk.Button(queue_btn_frame, text=_disp(_tr("clear_done")),
                    command=self.clear_finished).pack(side="left", padx=(0, 5))
-        ttk.Button(queue_btn_frame, text=_tr("batch_links"),
+        ttk.Button(queue_btn_frame, text=_disp(_tr("batch_links")),
                    command=self._show_batch_dialog).pack(side="left")
 
         # قائمة التحميلات
@@ -1156,15 +1207,15 @@ class DownloadManagerApp:
 
         # زر تصغير/تكبير القائمة
         self.queue_visible = True
-        self.queue_toggle_btn = ttk.Button(queue_frame, text=_tr("downloads_list"),
+        self.queue_toggle_btn = ttk.Button(queue_frame, text=_disp(_tr("downloads_list")),
                                            command=self.toggle_queue)
         self.queue_toggle_btn.pack(anchor="w")
 
         self.queue_tree = ttk.Treeview(queue_frame, columns=("status", "progress"),
                                        show="tree headings", height=5)
-        self.queue_tree.heading("#0", text=_tr("col_name"))
-        self.queue_tree.heading("status", text=_tr("col_status"))
-        self.queue_tree.heading("progress", text=_tr("col_percent"))
+        self.queue_tree.heading("#0", text=_disp(_tr("col_name")))
+        self.queue_tree.heading("status", text=_disp(_tr("col_status")))
+        self.queue_tree.heading("progress", text=_disp(_tr("col_percent")))
         self.queue_tree.column("#0", width=380)
         self.queue_tree.column("status", width=130)
         self.queue_tree.column("progress", width=70)
@@ -1178,14 +1229,14 @@ class DownloadManagerApp:
             self.autostart_var = tk.BooleanVar(value=self._autostart_enabled())
             ttk.Checkbutton(
                 footer_frame,
-                text=_tr("autostart"),
+                text=_disp(_tr("autostart")),
                 variable=self.autostart_var,
                 command=self._toggle_autostart,
             ).pack(side="left", padx=(0, 10))
-        ttk.Button(footer_frame, text=_tr("about_btn"),
+        ttk.Button(footer_frame, text=_disp(_tr("about_btn")),
                    command=self.show_about).pack(side="left", padx=(0, 10))
         ttk.Label(footer_frame,
-                  text=_tr("developer_line")).pack(side="left")
+                  text=_disp(_tr("developer_line"))).pack(side="left")
 
     def show_about(self):
         """نافذة تعريف بالبرنامج والمطوّر."""
@@ -1197,15 +1248,15 @@ class DownloadManagerApp:
                       max=EXTENSION_PORT_MAX)
         tray = _tr("about_tray") if self._tray_icon is not None else ""
         messagebox.showinfo(
-            _tr("about_title"),
-            _tr("about_intro") + ext + tray,
+            _disp(_tr("about_title")),
+            _disp(_tr("about_intro") + ext + tray),
         )
 
     def choose_directory(self):
         folder = filedialog.askdirectory(initialdir=self.save_path)
         if folder:
             self.save_path = folder
-            self.path_label.config(text=self.save_path)
+            self.path_label.config(text=_disp(self.save_path))
             self._ensure_category_folders()
             self._save_window_state()
             self.update_status(_tr("save_path_status", folder=folder), 0)
@@ -1219,7 +1270,7 @@ class DownloadManagerApp:
             text = ""
         text = (text or "").strip()
         if not text:
-            messagebox.showwarning(_tr("notice"), _tr("clipboard_empty"))
+            messagebox.showwarning(_disp(_tr("notice")), _disp(_tr("clipboard_empty")))
             return
         urls = self._extract_urls(text)
         if len(urls) > 1:
@@ -1251,8 +1302,9 @@ class DownloadManagerApp:
             if os.path.isdir(job_folder):
                 folder = job_folder
         if not os.path.isdir(folder):
-            messagebox.showwarning(_tr("notice"),
-                                   _tr("folder_missing", folder=folder))
+            messagebox.showwarning(
+                _disp(_tr("notice")),
+                _disp(_tr("folder_missing", folder=folder)))
             return
         try:
             if os.name == "nt":
@@ -1262,8 +1314,9 @@ class DownloadManagerApp:
             else:
                 subprocess.Popen(["xdg-open", folder])
         except Exception as e:
-            messagebox.showerror(_tr("error"),
-                                 _tr("open_folder_failed", error=e))
+            messagebox.showerror(
+                _disp(_tr("error")),
+                _disp(_tr("open_folder_failed", error=e)))
 
     def is_youtube_url(self, url):
         return "youtube.com" in url or "youtu.be" in url
@@ -1926,7 +1979,8 @@ class DownloadManagerApp:
             pass
 
     def update_status(self, text, progress=None):
-        self.root.after(0, lambda: self.status_label.config(text=text))
+        shown = _disp(text)
+        self.root.after(0, lambda: self.status_label.config(text=shown))
         if progress is not None:
             self.root.after(0, lambda: self.progress_bar.config(value=progress))
 
@@ -2119,10 +2173,11 @@ class DownloadManagerApp:
             for job in jobs:
                 if job["removed"]:
                     continue
-                self.queue_tree.insert("", "end", iid=str(job["id"]),
-                                       text=job["title"][:70],
-                                       values=(job["status_text"],
-                                               f"{job['progress']:.0f}%"))
+                self.queue_tree.insert(
+                    "", "end", iid=str(job["id"]),
+                    text=_disp(job["title"][:70]),
+                    values=(_disp(job["status_text"]),
+                            f"{job['progress']:.0f}%"))
             for iid in selected:
                 if self.queue_tree.exists(iid):
                     self.queue_tree.selection_add(iid)
@@ -2134,13 +2189,13 @@ class DownloadManagerApp:
         لو النافذة مكسّمة (maximized) مابنغيّرش حجمها عشان نحافظ على حالتها."""
         if self.queue_visible:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text=_tr("downloads_list_up"))
+            self.queue_toggle_btn.config(text=_disp(_tr("downloads_list_up")))
             self.queue_visible = False
             if self.root.state() != "zoomed":
                 self.root.geometry("760x400")
         else:
             self.queue_tree.pack(fill="both", expand=True)
-            self.queue_toggle_btn.config(text=_tr("downloads_list"))
+            self.queue_toggle_btn.config(text=_disp(_tr("downloads_list")))
             self.queue_visible = True
             if self.root.state() != "zoomed":
                 self.root.geometry("760x680")
@@ -2184,7 +2239,7 @@ class DownloadManagerApp:
             self._speed_limit_mbps = 0.0
         self._rate_limiter.set_rate(self._speed_limit_mbps * 1024 * 1024)
         if hasattr(self, "speed_combo"):
-            self.speed_combo.set(_tr("no_limit")
+            self.speed_combo.set(_disp(_tr("no_limit"))
                                  if self._speed_limit_mbps == 0
                                  else f"{self._speed_limit_mbps:g}")
         if hasattr(self, "_speed_menu_var"):
@@ -2199,7 +2254,8 @@ class DownloadManagerApp:
     def _on_speed_changed(self, event=None):
         text = self.speed_combo.get()
         try:
-            value = 0.0 if text in ("بدون حد", "No limit") else float(text)
+            value = 0.0 if text in ("بدون حد", "No limit",
+                                    _disp("بدون حد")) else float(text)
         except (TypeError, ValueError):
             value = 0.0
         self._set_speed_limit(value)
@@ -2233,7 +2289,9 @@ class DownloadManagerApp:
                        "Firefox": "firefox"}
 
     def _on_cookies_changed(self, event=None):
-        label = self.cookies_combo.get()
+        shown = self.cookies_combo.get()
+        label = next((k for k in self.COOKIES_CHOICES
+                      if k == shown or _disp(k) == shown), shown)
         self._cookies_browser = self.COOKIES_CHOICES.get(label, "")
         self._update_state(cookies_browser=self._cookies_browser)
         if self._cookies_browser:
@@ -2245,8 +2303,8 @@ class DownloadManagerApp:
         value = self.proxy_entry.get().strip()
         if value and not re.fullmatch(
                 r"(https?|socks5h?|socks4)://[^\s/]+(:\d+)?(/\S*)?", value):
-            messagebox.showwarning(_tr("notice"),
-                                   _tr("proxy_invalid_msg"))
+            messagebox.showwarning(_disp(_tr("notice")),
+                                   _disp(_tr("proxy_invalid_msg")))
             self.proxy_entry.delete(0, tk.END)
             self.proxy_entry.insert(0, self._proxy)
             self.update_status(_tr("proxy_invalid_status"), 0)
@@ -2448,8 +2506,8 @@ class DownloadManagerApp:
     def _show_batch_dialog(self):
         """نافذة لصق روابط كتير مرة واحدة (رابط في كل سطر)."""
         win = tk.Toplevel(self.root)
-        win.title(_tr("batch_title"))
-        ttk.Label(win, text=_tr("batch_label")).pack(
+        win.title(_disp(_tr("batch_title")))
+        ttk.Label(win, text=_disp(_tr("batch_label"))).pack(
             padx=15, pady=(12, 5), anchor="w")
         text_box = tk.Text(win, width=70, height=12)
         text_box.pack(padx=15, fill="both", expand=True)
@@ -2466,7 +2524,8 @@ class DownloadManagerApp:
             urls = self._extract_urls(text_box.get("1.0", tk.END))
             if not urls:
                 messagebox.showwarning(
-                    _tr("notice"), _tr("batch_none"), parent=win)
+                    _disp(_tr("notice")), _disp(_tr("batch_none")),
+                    parent=win)
                 return
             added, skipped = self._add_urls_batch(urls)
             win.destroy()
@@ -2474,9 +2533,9 @@ class DownloadManagerApp:
 
         btns = ttk.Frame(win)
         btns.pack(pady=12)
-        ttk.Button(btns, text=_tr("batch_add_all"), command=_confirm).pack(
+        ttk.Button(btns, text=_disp(_tr("batch_add_all")), command=_confirm).pack(
             side="left", padx=5)
-        ttk.Button(btns, text=_tr("cancel"), command=win.destroy).pack(
+        ttk.Button(btns, text=_disp(_tr("cancel")), command=win.destroy).pack(
             side="left", padx=5)
         win.transient(self.root)
         win.grab_set()
@@ -2604,7 +2663,7 @@ class DownloadManagerApp:
         if isinstance(saved.get("save_path"), str) \
                 and os.path.isdir(saved["save_path"]):
             self.save_path = saved["save_path"]
-            self.path_label.config(text=self.save_path)
+            self.path_label.config(text=_disp(self.save_path))
         if saved.get("parts") in self.PARTS_CHOICES:
             self._parts_value = saved["parts"]
             self.parts_combo.set(str(self._parts_value))
@@ -2613,7 +2672,7 @@ class DownloadManagerApp:
             self.concurrent_combo.set(str(self._concurrent_value))
         if saved.get("speed_limit_mbps") in self.SPEED_CHOICES:
             self._speed_limit_mbps = float(saved["speed_limit_mbps"])
-            self.speed_combo.set(_tr("no_limit")
+            self.speed_combo.set(_disp(_tr("no_limit"))
                                  if self._speed_limit_mbps == 0
                                  else f"{self._speed_limit_mbps:g}")
             if hasattr(self, "_speed_menu_var"):
@@ -2632,11 +2691,11 @@ class DownloadManagerApp:
         if saved.get("cookies_browser") in self.COOKIES_CHOICES.values():
             self._cookies_browser = saved["cookies_browser"]
             if not self._cookies_browser:
-                self.cookies_combo.set(_tr("none"))
+                self.cookies_combo.set(_disp(_tr("none")))
             else:
                 for label, value in self.COOKIES_CHOICES.items():
                     if value == self._cookies_browser:
-                        self.cookies_combo.set(label)
+                        self.cookies_combo.set(_disp(label))
                         break
         if isinstance(saved.get("proxy"), str) and saved["proxy"]:
             self._proxy = saved["proxy"]
@@ -2644,7 +2703,7 @@ class DownloadManagerApp:
             self.proxy_entry.insert(0, self._proxy)
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
-            self.queue_toggle_btn.config(text=_tr("downloads_list_up"))
+            self.queue_toggle_btn.config(text=_disp(_tr("downloads_list_up")))
             self.queue_visible = False
         if saved.get("zoomed"):
             try:
@@ -2920,10 +2979,10 @@ class DownloadManagerApp:
     def start_fetch_qualities(self):
         url = self.url_entry.get().strip()
         if not url:
-            messagebox.showwarning(_tr("notice"), _tr("enter_link_first"))
+            messagebox.showwarning(_disp(_tr("notice")), _disp(_tr("enter_link_first")))
             return
         if self._looks_like_direct_file(url):
-            messagebox.showinfo(_tr("info"), _tr("direct_link_info"))
+            messagebox.showinfo(_disp(_tr("info")), _disp(_tr("direct_link_info")))
             return
 
         self.fetch_btn.config(state="disabled")
@@ -2945,7 +3004,8 @@ class DownloadManagerApp:
                 self.update_status(_tr("fetch_failed_status"))
                 self.root.after(
                     0, lambda: messagebox.showerror(
-                        _tr("error"), _tr("fetch_failed_msg")))
+                        _disp(_tr("error")),
+                        _disp(_tr("fetch_failed_msg"))))
             else:
                 # جلب أوتوماتيك من الإضافة: من غير نافذة خطأ — ممكن يكون
                 # رابط ملف مباشر من غير امتداد (زي رابط ZIP من GitHub)،
@@ -2968,7 +3028,7 @@ class DownloadManagerApp:
         self._qualities_url = url
 
         def update_combo():
-            self.quality_combo["values"] = display
+            self.quality_combo["values"] = [_disp(d) for d in display]
             if display:
                 self.quality_combo.current(0)
             self.fetch_btn.config(state="normal")
@@ -2985,17 +3045,17 @@ class DownloadManagerApp:
             return
         self._quality_dialog_open = True
         win = tk.Toplevel(self.root)
-        win.title(_tr("quality_dialog_title"))
+        win.title(_disp(_tr("quality_dialog_title")))
         win.resizable(False, False)
 
         head = (_tr("quality_dialog_head", title=title[:60]) if title
                 else _tr("quality_dialog_choose"))
-        ttk.Label(win, text=head, wraplength=420).pack(padx=15, pady=(12, 5), anchor="w")
-        ttk.Label(win, text=_tr("quality_dialog_label")).pack(padx=15, anchor="w")
+        ttk.Label(win, text=_disp(head), wraplength=420).pack(padx=15, pady=(12, 5), anchor="w")
+        ttk.Label(win, text=_disp(_tr("quality_dialog_label"))).pack(padx=15, anchor="w")
 
         var = tk.StringVar(value=options[0][0])
         for label, _code, size_text in options:
-            ttk.Radiobutton(win, text=f"{label} — {size_text}",
+            ttk.Radiobutton(win, text=_disp(f"{label} — {size_text}"),
                             variable=var, value=label).pack(padx=20, anchor="w")
 
         def _close():
@@ -3012,8 +3072,8 @@ class DownloadManagerApp:
 
         btns = ttk.Frame(win)
         btns.pack(pady=12)
-        ttk.Button(btns, text=_tr("download_dialog_btn"), command=_confirm).pack(side="left", padx=5)
-        ttk.Button(btns, text=_tr("cancel"), command=_close).pack(side="left", padx=5)
+        ttk.Button(btns, text=_disp(_tr("download_dialog_btn")), command=_confirm).pack(side="left", padx=5)
+        ttk.Button(btns, text=_disp(_tr("cancel")), command=_close).pack(side="left", padx=5)
         win.protocol("WM_DELETE_WINDOW", _close)
         win.transient(self.root)
         win.grab_set()
@@ -3046,9 +3106,9 @@ class DownloadManagerApp:
             self.available_qualities[shown] = cod
             display.append(shown)
         self._qualities_url = url
-        self.quality_combo["values"] = display
+        self.quality_combo["values"] = [_disp(d) for d in display]
         shown_picked = next((d for d in display if d.startswith(label + " — ")), label)
-        self.quality_combo.set(shown_picked)
+        self.quality_combo.set(_disp(shown_picked))
         self._new_job(url, label, code)
         self.url_entry.delete(0, tk.END)
         self.update_status(_tr("added_queue_label", label=label), 0)
@@ -3057,7 +3117,7 @@ class DownloadManagerApp:
     def start_download(self):
         url = self.url_entry.get().strip()
         if not url:
-            messagebox.showwarning(_tr("notice"), _tr("enter_download_link"))
+            messagebox.showwarning(_disp(_tr("notice")), _disp(_tr("enter_download_link")))
             return
         # كذا رابط في الخانة مرة واحدة — يتضافوا كلهم للطابور
         urls = self._extract_urls(url)
@@ -3073,7 +3133,10 @@ class DownloadManagerApp:
             self.update_status(_tr("added_queue"), 0)
             return
         # جودة مختارة بالفعل من "جلب الجودات" لنفس الرابط — نزّل على طول من غير سؤال
-        quality_label = self.quality_combo.get()
+        shown_label = self.quality_combo.get()
+        quality_label = next(
+            (k for k in self.available_qualities
+             if k == shown_label or _disp(k) == shown_label), shown_label)
         format_code = self.available_qualities.get(quality_label)
         if format_code is not None and self._qualities_url == url:
             self._new_job(url, quality_label, format_code)

@@ -76,7 +76,7 @@ check.check("default is ON", app._start_minimized is True)
 check.check("fresh launch with tray starts hidden",
             root.state() == "withdrawn")
 check.check("menu has the checkable item",
-            "البدء مصغّراً جنب الساعة" in menu_labels(app))
+            dl._disp("البدء مصغّراً جنب الساعة") in menu_labels(app))
 check.check("menu checkmark matches default",
             app._start_minimized_var.get() is True)
 

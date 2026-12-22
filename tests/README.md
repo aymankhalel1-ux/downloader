@@ -49,6 +49,11 @@ xvfb-run -a python3 tests/test_start_minimized.py
 
 # لغة الواجهة: العربية الافتراضية، التبديل الفوري للإنجليزية، والحفظ
 xvfb-run -a python3 tests/test_language.py
+
+# تشكيل العربي للعرض على لينكس (Tkinter بيعرضه مقلوب ومفكك من غيره)
+# محتاج arabic-reshaper وpython-bidi عشان فحوص التشكيل تشتغل:
+#   python3 -m pip install arabic-reshaper python-bidi
+xvfb-run -a python3 tests/test_arabic_display.py
 ```
 
 على ويندوز استبدل `xvfb-run -a python3` بـ `py`، مثال:

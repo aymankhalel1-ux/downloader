@@ -86,14 +86,15 @@ try:
     check.check("row carries full live info", job1["status_text"] == text1)
     check.check("label shows first job + others suffix",
                 app.status_label.cget("text") ==
-                text1 + " — +1 تحميلات تانية شغالة")
+                dl._disp(text1 + " — +1 تحميلات تانية شغالة"))
 
     # second job updating immediately must not steal/flicker the label
     text2 = dl._progress_line("جاري التحميل", 1 * MB, 10 * MB, MB, 9)
     app._set_job_progress(job2, text2, 10.0, live=True)
     root.update()
     check.check("label throttled, still first job",
-                app.status_label.cget("text").startswith(text1))
+                app.status_label.cget("text") ==
+                dl._disp(text1 + " — +1 تحميلات تانية شغالة"))
 
     # after throttle window, label still anchored on first active job
     app._last_label_update = time.monotonic() - 1
@@ -101,13 +102,13 @@ try:
     root.update()
     check.check("label stays on first active job, no flicker",
                 app.status_label.cget("text") ==
-                text1 + " — +1 تحميلات تانية شغالة")
+                dl._disp(text1 + " — +1 تحميلات تانية شغالة"))
 
     # non-live message (completion/merging style) takes the label
     app._set_job_progress(job1, "جاري دمج الصوت والصورة...", 100)
     root.update()
     check.check("merging message unchanged",
-                app.status_label.cget("text") == "جاري دمج الصوت والصورة...")
+                app.status_label.cget("text") == dl._disp("جاري دمج الصوت والصورة..."))
     check.check("live info cleared after non-live update",
                 "_live_text" not in job1)
 finally:
