@@ -82,10 +82,14 @@ jobs:
         run: |
           # نفس مصدر Gyan اللي winget بيجيب منه ffmpeg على جهاز أيمن
           Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip
+          $zip = Get-Item ffmpeg.zip
+          Write-Host "ffmpeg.zip downloaded OK: $($zip.Length) bytes"
           Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg-extract -Force
           $ff = Get-ChildItem -Path ffmpeg-extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
           if (-not $ff) { Write-Error 'ffmpeg.exe not found in the downloaded zip'; exit 1 }
           Copy-Item $ff.FullName -Destination .\ffmpeg.exe -Force
+          $exe = Get-Item .\ffmpeg.exe
+          Write-Host "ffmpeg.exe ready: $($exe.FullName) ($($exe.Length) bytes)"
           .\ffmpeg.exe -version | Select-Object -First 1
 
       - name: بناء MiniIDM.exe بـ PyInstaller
@@ -99,17 +103,81 @@ jobs:
       - name: تثبيت Inno Setup 6
         shell: pwsh
         run: |
-          # installer.iss معمول لـ Inno Setup 6 (مش 7) — بنثبّت 6.7.4 بالظبط
-          Invoke-WebRequest -Uri 'https://files.jrsoftware.org/is/6/innosetup-6.7.4.exe' -OutFile innosetup.exe
-          Start-Process -FilePath .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            Write-Error 'Inno Setup 6 ISCC.exe not found after install'; exit 1
+          # installer.iss معمول لـ Inno Setup 6 (مش 7) — بنثبّت 6.7.4 بالظبط.
+          # الطريقة الأولى: Chocolatey (موجود جاهز على windows-latest وأضمن).
+          # لو فشل أو ISCC.exe ما ظهرش: نرجع للتنزيل المباشر من jrsoftware.
+          function Find-Iscc {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            )
+            foreach ($c in $candidates) { if (Test-Path $c) { return $c } }
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            return $null
           }
+
+          $iscc = Find-Iscc
+          if ($iscc) { Write-Host "Inno Setup 6 already present: $iscc" }
+
+          if (-not $iscc -and (Get-Command choco -ErrorAction SilentlyContinue)) {
+            Write-Host 'Installing Inno Setup 6.7.4 via Chocolatey...'
+            choco install innosetup --version=6.7.4 -y --no-progress
+            Write-Host "choco exit code: $LASTEXITCODE"
+            $iscc = Find-Iscc
+            if ($iscc) { Write-Host "Chocolatey install OK: $iscc" }
+            else { Write-Host 'Chocolatey did not produce ISCC.exe - falling back to direct download.' }
+          }
+
+          if (-not $iscc) {
+            Write-Host 'Downloading Inno Setup 6.7.4 directly from jrsoftware...'
+            try {
+              $resp = Invoke-WebRequest -Uri 'https://files.jrsoftware.org/is/6/innosetup-6.7.4.exe' -OutFile innosetup.exe -PassThru
+              Write-Host "Download HTTP status: $($resp.StatusCode)"
+            } catch {
+              Write-Host "Download failed: $($_.Exception.Message)"
+              if ($_.Exception.Response) { Write-Host "HTTP status: $([int]$_.Exception.Response.StatusCode)" }
+            }
+            if (Test-Path innosetup.exe) {
+              $dl = Get-Item innosetup.exe
+              Write-Host "innosetup.exe downloaded: $($dl.Length) bytes"
+              if ($dl.Length -gt 0) {
+                $p = Start-Process -FilePath .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+                Write-Host "Silent install exit code: $($p.ExitCode)"
+              }
+            } else {
+              Write-Host 'innosetup.exe was not downloaded at all.'
+            }
+            $iscc = Find-Iscc
+          }
+
+          if (-not $iscc) {
+            Write-Error 'Inno Setup 6 ISCC.exe not found after Chocolatey AND direct download - see log above'
+            exit 1
+          }
+          $ver = (Get-Item $iscc).VersionInfo
+          Write-Host "ISCC.exe ready: $iscc (ProductVersion: $($ver.ProductVersion), FileVersion: $($ver.FileVersion))"
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: بناء ملف الـ Setup برقم النسخة
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer.iss
+          # مسار ISCC جاي من خطوة التثبيت، ولو مش موجود ندوّر في الأماكن المعروفة
+          $iscc = $env:ISCC_PATH
+          if (-not $iscc -or -not (Test-Path $iscc)) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
+              'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { Write-Error 'ISCC.exe not found in any known location - Inno Setup 6 install step must have failed'; exit 1 }
+          Write-Host "Building Setup with: $iscc"
+          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path installer\MiniIDM-Setup.exe)) { Write-Error 'installer\MiniIDM-Setup.exe was not produced'; exit 1 }
           # نسخة باسم فيه رقم النسخة عشان ملف الـ Release يبقى واضح
