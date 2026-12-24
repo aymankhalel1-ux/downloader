@@ -15,7 +15,11 @@
 ; ============================================================
 
 #define MyAppName "Mini IDM"
+; رقم النسخة: البناء التلقائي على GitHub بيبعته من برّه
+; (ISCC /DMyAppVersion=1.1.0) — ولو ما اتبعتش، الافتراضي 1.0
+#ifndef MyAppVersion
 #define MyAppVersion "1.0"
+#endif
 #define MyAppPublisher "Ayman Khalil"
 #define MyAppExeName "MiniIDM.exe"
 
