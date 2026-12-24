@@ -1,11 +1,14 @@
 /* Extension routing + port-resolution harness with mocked chrome APIs.
- * Verifies the manifest permission surface (1.9: local host any port +
+ * Verifies the manifest permission surface (1.10: local host any port +
  * storage for the remembered port + all_frames so the button appears
  * inside embedded movie players), that the background worker finds
  * the right Mini IDM instance when two Windows accounts each run one
  * on a different port (8765-8779), that blob:/data: downloads are
- * left to the browser, and that content.js inside a subframe injects
- * one button and sends the frame's own URL.
+ * left to the browser, that content.js inside a subframe injects
+ * one button and sends the frame's own URL, and that the video
+ * button is draggable (1.10): plain click downloads, drag past the
+ * threshold moves without downloading, position persists in
+ * chrome.storage.local, double-click resets, drag clamps on-screen.
  * Run: node tests/test_extension.js
  */
 const fs = require('fs');
@@ -24,7 +27,7 @@ function check(name, condition) {
 // ---------- manifest / permission surface ----------
 const manifest = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8'));
-check('manifest version is 1.9', manifest.version === '1.9');
+check('manifest version is 1.10', manifest.version === '1.10');
 check('content script runs in all frames (embedded players)',
   manifest.content_scripts[0].all_frames === true);
 check('about:blank frames stay excluded (match_about_blank default)',
@@ -104,6 +107,9 @@ function loadBackground({ instances = {}, storedPort = null } = {}) {
 const hasHeader = (opts) =>
   Boolean(opts && opts.headers && opts.headers['X-MiniIDM-Client'] === 'extension');
 const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
+// Video-button click is delayed ~280ms so a double-click (reset
+// position) can cancel it before it downloads twice.
+const clickWait = () => new Promise((resolve) => setTimeout(resolve, 360));
 
 (async () => {
   // ----- basic routing on the default port -----
@@ -326,6 +332,8 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
       tagName: tag.toUpperCase(), style: {}, children: [], listeners: {},
       textContent: '', title: '', id: '', href: '', src: '', currentSrc: '',
       _rect: { width: 640, height: 360, top: 10, left: 10, right: 650, bottom: 370 },
+      offsetWidth: 160, offsetHeight: 32,
+      setPointerCapture: () => {},
       addEventListener: (type, fn) => {
         (el.listeners[type] = el.listeners[type] || []).push(fn);
       },
@@ -343,7 +351,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
     };
     return el;
   }
-  function loadContent({ url, referrer = '', videos = [], links = [] }) {
+  function loadContent({ url, referrer = '', videos = [], links = [], storage = {} }) {
     const messages = [];
     const body = makeElement('body');
     const created = [];
@@ -377,7 +385,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
         hostname: url === 'about:blank' ? '' : parsed.hostname,
         pathname: parsed.pathname,
       },
-      window: {},
+      window: { innerWidth: 1000, innerHeight: 800 },
       chrome: {
         runtime: {
           lastError: null,
@@ -385,6 +393,14 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
             messages.push(message);
             callback({ ok: true, message: 'ok' });
           },
+        },
+        storage: {
+          local: {
+            get: (key, callback) => callback({ [key]: storage[key] }),
+            set: (obj) => Object.assign(storage, obj),
+            remove: (key) => { delete storage[key]; },
+          },
+          onChanged: { addListener: () => {} },
         },
       },
       MutationObserver: class {
@@ -397,7 +413,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
       fs.readFileSync(path.join(ROOT, 'extension', 'content.js'), 'utf8'),
       context);
     return {
-      messages, body, created,
+      messages, body, created, storage,
       floatButtons: () => body.children.filter(
         (c) => c.tagName === 'BUTTON' && c.textContent.includes('Mini IDM')),
       toast: () => body.children.find((c) => c.id === 'mini-idm-toast'),
@@ -427,7 +443,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
     page.floatButtons().length === 1 &&
     page.floatButtons()[0].style.display === 'block');
   page.floatButtons()[0].dispatch('click');
-  await tick();
+  await clickWait();
   check('subframe: click sends frame (embed) URL via mini-idm-open',
     page.messages.length === 1 &&
     page.messages[0].type === 'mini-idm-open' &&
@@ -445,7 +461,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
   });
   frameVideo.dispatch('mouseenter');
   page.floatButtons()[0].dispatch('click');
-  await tick();
+  await clickWait();
   check('subframe: direct http stream URL sent instead of embed URL',
     page.messages.length === 1 &&
     page.messages[0].url === 'https://cdn.example.invalid/movie.mp4');
@@ -471,7 +487,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
   });
   frameVideo.dispatch('mouseenter');
   page.floatButtons()[0].dispatch('click');
-  await tick();
+  await clickWait();
   check('about:blank frame falls back to referrer URL',
     page.messages.length === 1 &&
     page.messages[0].url === 'https://movies.example.invalid/watch/7');
@@ -481,7 +497,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
   page = loadContent({ url: 'about:blank', videos: [frameVideo] });
   frameVideo.dispatch('mouseenter');
   page.floatButtons()[0].dispatch('click');
-  await tick();
+  await clickWait();
   check('about:blank without referrer sends nothing, shows toast',
     page.messages.length === 0 && Boolean(page.toast()));
 
@@ -493,11 +509,88 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 40));
   });
   frameVideo.dispatch('mouseenter');
   page.floatButtons()[0].dispatch('click');
-  await tick();
+  await clickWait();
   check('top frame YouTube still sends the watch page URL',
     page.messages.length === 1 &&
     page.messages[0].url === 'https://www.youtube.com/watch?v=EXAMPLE' &&
     page.floatButtons().length === 1);
+
+  // ---------- draggable video button (1.10) ----------
+  const dragStorage = {};
+  frameVideo = makeVideo('blob:https://www.youtube.com/drag');
+  page = loadContent({
+    url: 'https://www.youtube.com/watch?v=DRAG',
+    videos: [frameVideo],
+    storage: dragStorage,
+  });
+  frameVideo.dispatch('mouseenter');
+  let btn = page.floatButtons()[0];
+  check('drag: button starts at default spot with grab cursor',
+    btn.style.left === '18px' && btn.style.top === '18px' &&
+    btn.style.cssText.includes('cursor:grab'));
+
+  // Movement under the threshold is still a plain click: downloads.
+  btn.dispatch('pointerdown', { button: 0, clientX: 20, clientY: 20 });
+  btn.dispatch('pointermove', { clientX: 23, clientY: 22 });
+  btn.dispatch('pointerup', {});
+  btn.dispatch('click');
+  await clickWait();
+  check('drag: sub-threshold movement still counts as click (downloads)',
+    page.messages.length === 1 &&
+    page.messages[0].type === 'mini-idm-open' &&
+    !('miniIdmBtnPos' in dragStorage));
+
+  // Drag past the threshold: moves, release does NOT download, saved.
+  page.messages.length = 0;
+  btn.dispatch('pointerdown', { button: 0, clientX: 20, clientY: 20 });
+  btn.dispatch('pointermove', { clientX: 220, clientY: 170 });
+  btn.dispatch('pointerup', {});
+  btn.dispatch('click'); // the release click must be suppressed
+  await clickWait();
+  check('drag: drag moves button without downloading',
+    btn.style.left === '218px' && btn.style.top === '168px' &&
+    page.messages.length === 0);
+  check('drag: new position saved as window fractions',
+    Math.abs(dragStorage.miniIdmBtnPos.x - 0.218) < 0.001 &&
+    Math.abs(dragStorage.miniIdmBtnPos.y - 0.21) < 0.001);
+
+  // Next page load with the same storage: button appears at saved spot.
+  frameVideo = makeVideo('blob:https://www.youtube.com/drag2');
+  page = loadContent({
+    url: 'https://www.youtube.com/watch?v=DRAG2',
+    videos: [frameVideo],
+    storage: dragStorage,
+  });
+  frameVideo.dispatch('mouseenter');
+  btn = page.floatButtons()[0];
+  check('drag: saved position restored on next page',
+    btn.style.left === '218px' && btn.style.top === '168px');
+
+  // Dragging far past the edge clamps inside the window.
+  btn.dispatch('pointerdown', { button: 0, clientX: 220, clientY: 170 });
+  btn.dispatch('pointermove', { clientX: 5000, clientY: 5000 });
+  btn.dispatch('pointerup', {});
+  check('drag: position clamped inside window bounds',
+    btn.style.left === '840px' && btn.style.top === '768px');
+
+  // Double-click: back to default, saved position cleared, no download.
+  page.messages.length = 0;
+  btn.dispatch('click');
+  btn.dispatch('click');
+  btn.dispatch('dblclick');
+  await clickWait();
+  check('drag: double-click resets to default and clears saved position',
+    btn.style.left === '18px' && btn.style.top === '18px' &&
+    !('miniIdmBtnPos' in dragStorage));
+  check('drag: double-click does not download',
+    page.messages.length === 0);
+
+  // After reset, a plain click downloads again.
+  btn.dispatch('click');
+  await clickWait();
+  check('drag: plain click downloads again after reset',
+    page.messages.length === 1 &&
+    page.messages[0].url === 'https://www.youtube.com/watch?v=DRAG2');
 
   console.log(`\n${passed}/${total} PASS`);
   process.exit(passed === total ? 0 : 1);

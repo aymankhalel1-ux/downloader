@@ -9,6 +9,8 @@
 // من الإصدار 1.9 السكربت بيشتغل جوه الإطارات المضمّنة كمان (all_frames):
 // مشغّل الفيلم في مواقع الأفلام بيبقى جوه iframe من موقع تاني، فمن غير
 // كده الزرار ما كانش بيظهر أصلاً. كل إطار بيبعت رابط نفسه (رابط المشغّل).
+// من الإصدار 1.10 زرار الفيديو قابل للسحب لأي مكان، ومكانه بيتحفظ،
+// والدبل كليك عليه بيرجّعه لمكانه الأصلي فوق الفيديو.
 (function () {
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
                      ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
@@ -135,20 +137,140 @@
   }
 
   // زرار عائم واحد يظهر فوق الفيديو اللي الماوس عليه (زي IDM)
+  // من 1.10 الزرار قابل للسحب: اسحبه لأي مكان على الشاشة ومكانه
+  // بيتحفظ (نسب من عرض/طول النافذة، فبيفضل معقول لو حجم النافذة
+  // اتغير)، والدبل كليك بيرجّعه لمكانه الأصلي فوق الفيديو ويمسح
+  // المكان المحفوظ. الضغطة العادية زي ما هي: تفتح البرنامج لاختيار
+  // الجودة — بس بتتأجل لحظة صغيرة عشان الدبل كليك ما يفعّلش
+  // التحميل مرتين قبل ما يرجّع الزرار.
   let floatBtn = null;
   let currentVideo = null;
   let hideTimer = null;
+  let savedBtnPos = null; // {x, y} نسب 0..1 من النافذة، أو null = الأصلي
+  let dragState = null;
+  let suppressClickUntil = 0;
+  let pendingClickTimer = null;
+  const BTN_POS_KEY = "miniIdmBtnPos";
+  const DRAG_THRESHOLD = 5; // بكسل — أقل من كده ضغطة، أكتر سحب
+
+  function validBtnPos(pos) {
+    return pos && typeof pos.x === "number" && typeof pos.y === "number"
+      && isFinite(pos.x) && isFinite(pos.y)
+      && pos.x >= 0 && pos.x <= 1 && pos.y >= 0 && pos.y <= 1;
+  }
+
+  // المكان المحفوظ بيتحمّل مرة عند بدء السكربت، وبيتحدث لو اتغير
+  // من تبويب/إطار تاني (سحبت الزرار في صفحة، يتحرك في الباقي)
+  try {
+    chrome.storage.local.get(BTN_POS_KEY, (data) => {
+      if (!chrome.runtime.lastError && data && validBtnPos(data[BTN_POS_KEY])) {
+        savedBtnPos = data[BTN_POS_KEY];
+      }
+    });
+    if (chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local" || !changes[BTN_POS_KEY]) return;
+        const pos = changes[BTN_POS_KEY].newValue;
+        savedBtnPos = validBtnPos(pos) ? pos : null;
+      });
+    }
+  } catch (e) { /* من غير تخزين الزرار بيشتغل بمكانه الأصلي عادي */ }
+
+  function clampBtnPos(btn, left, top) {
+    const maxLeft = Math.max(0, window.innerWidth - (btn.offsetWidth || 0));
+    const maxTop = Math.max(0, window.innerHeight - (btn.offsetHeight || 0));
+    return {
+      left: Math.min(Math.max(0, left), maxLeft),
+      top: Math.min(Math.max(0, top), maxTop),
+    };
+  }
+
+  function placeFloatBtn(btn, video) {
+    btn.style.display = "block"; // لازم يظهر الأول عشان مقاسه يتحسب
+    let left, top;
+    if (savedBtnPos) {
+      left = savedBtnPos.x * window.innerWidth;
+      top = savedBtnPos.y * window.innerHeight;
+    } else {
+      const r = video.getBoundingClientRect();
+      left = Math.max(8, r.left + 8);
+      top = Math.max(8, r.top + 8);
+    }
+    const clamped = clampBtnPos(btn, left, top);
+    btn.style.left = clamped.left + "px";
+    btn.style.top = clamped.top + "px";
+  }
 
   function ensureFloatBtn() {
     if (floatBtn) return floatBtn;
     floatBtn = document.createElement("button");
     floatBtn.textContent = "⬇ تحميل بـ Mini IDM";
+    floatBtn.title = "دوس للتحميل — اسحبني لأي مكان، ودبل كليك يرجّعني لمكاني";
     floatBtn.style.cssText = "position:fixed;z-index:2147483647;background:#1a73e8;color:#fff;"
       + "border:0;border-radius:6px;padding:6px 12px;font-size:13px;font-family:sans-serif;"
-      + "cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.35);display:none;";
+      + "cursor:grab;box-shadow:0 2px 8px rgba(0,0,0,.35);display:none;"
+      + "touch-action:none;user-select:none;-webkit-user-select:none;";
+    floatBtn.addEventListener("pointerdown", (e) => {
+      if (e.button !== undefined && e.button !== 0) return; // زرار شمال بس
+      dragState = {
+        startX: e.clientX, startY: e.clientY,
+        origLeft: parseFloat(floatBtn.style.left) || 0,
+        origTop: parseFloat(floatBtn.style.top) || 0,
+        dragging: false,
+      };
+      try { floatBtn.setPointerCapture(e.pointerId); } catch (err) { /* عادي */ }
+    });
+    floatBtn.addEventListener("pointermove", (e) => {
+      if (!dragState) return;
+      const dx = e.clientX - dragState.startX;
+      const dy = e.clientY - dragState.startY;
+      if (!dragState.dragging
+          && Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_THRESHOLD) return;
+      dragState.dragging = true;
+      e.preventDefault();
+      clearTimeout(hideTimer);
+      floatBtn.style.cursor = "grabbing";
+      const clamped = clampBtnPos(floatBtn,
+        dragState.origLeft + dx, dragState.origTop + dy);
+      floatBtn.style.left = clamped.left + "px";
+      floatBtn.style.top = clamped.top + "px";
+    });
+    const endDrag = () => {
+      if (!dragState) return;
+      const wasDragging = dragState.dragging;
+      dragState = null;
+      floatBtn.style.cursor = "grab";
+      if (!wasDragging) return;
+      // الإفلات بعد سحب ما يفعّلش التحميل، والمكان الجديد يتحفظ
+      suppressClickUntil = Date.now() + 200;
+      savedBtnPos = {
+        x: (parseFloat(floatBtn.style.left) || 0) / window.innerWidth,
+        y: (parseFloat(floatBtn.style.top) || 0) / window.innerHeight,
+      };
+      try { chrome.storage.local.set({ [BTN_POS_KEY]: savedBtnPos }); }
+      catch (err) { /* المكان هيفضل لحد ما الصفحة تتقفل بس */ }
+    };
+    floatBtn.addEventListener("pointerup", endDrag);
+    floatBtn.addEventListener("pointercancel", endDrag);
     floatBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (currentVideo) openInApp(pageVideoUrl(currentVideo));
+      if (Date.now() < suppressClickUntil) return; // ده إفلات سحب مش ضغطة
+      // تأجيل لحظة: لو دي أول ضغطة من دبل كليك، الدبل كليك يلغيها
+      clearTimeout(pendingClickTimer);
+      pendingClickTimer = setTimeout(() => {
+        pendingClickTimer = null;
+        if (currentVideo) openInApp(pageVideoUrl(currentVideo));
+      }, 280);
+    });
+    floatBtn.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearTimeout(pendingClickTimer);
+      pendingClickTimer = null;
+      savedBtnPos = null;
+      try { chrome.storage.local.remove(BTN_POS_KEY); } catch (err) { /* عادي */ }
+      if (currentVideo) placeFloatBtn(floatBtn, currentVideo);
+      showToast("رجع زرار التحميل لمكانه الأصلي ✅");
     });
     floatBtn.addEventListener("mouseenter", () => clearTimeout(hideTimer));
     floatBtn.addEventListener("mouseleave", scheduleHide);
@@ -157,18 +279,18 @@
   }
 
   function scheduleHide() {
+    if (dragState && dragState.dragging) return; // ما تخفيش وانت بتسحب
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => { if (floatBtn) floatBtn.style.display = "none"; }, 400);
   }
 
   function showForVideo(video) {
+    if (dragState && dragState.dragging) return; // السحب له الأولوية
     currentVideo = video;
     const btn = ensureFloatBtn();
     const r = video.getBoundingClientRect();
     if (r.width < 120 || r.height < 60) return; // فيديو صغير أو مخفي — سيبه
-    btn.style.top = Math.max(8, r.top + 8) + "px";
-    btn.style.left = Math.max(8, r.left + 8) + "px";
-    btn.style.display = "block";
+    placeFloatBtn(btn, video);
     clearTimeout(hideTimer);
   }
 
