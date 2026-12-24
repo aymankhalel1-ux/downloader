@@ -1,0 +1,144 @@
+# ============================================================
+#  Mini IDM — بناء Setup ويندوز تلقائياً على GitHub
+#
+#  بيشتغل إمتى؟
+#    1) مع كل push على main: يبني الـ Setup ويرفعه كـ artifact
+#       (ملف تقدر تنزّله من تبويب Actions) — من غير نشر Release،
+#       عشان ما نغرقش صفحة Releases مع كل تعديل صغير.
+#    2) لما يتعمل tag بصيغة v1.1.0: يبني وينشر Release رسمي
+#       برقم النسخة ده وملف الـ Setup مرفق فيه.
+#    3) تشغيل يدوي من تبويب Actions (Run workflow) مع كتابة
+#       رقم نسخة زي 1.1.0: نفس اللي بيحصل مع الـ tag، وGitHub
+#       بيعمل الـ tag لوحده. لو سيبت الرقم فاضي يبني artifact بس.
+#
+#  البناء بيتم على جهاز ويندوز سحابي من GitHub (windows-latest)،
+#  بنفس خطوات build.bat + installer.iss بالظبط: نفس المكتبات،
+#  ffmpeg بيتضمّن جوه الـ exe، وInno Setup 6 بيعمل الـ Setup
+#  ومعاه مجلد extension.
+# ============================================================
+
+name: Build Windows Setup
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'رقم النسخة للنشر في Releases (مثال: 1.1.0) — سيبه فاضي لو عايز بناء تجريبي بس'
+        required: false
+        type: string
+
+permissions:
+  contents: write   # عشان نشر الـ Release وإنشاء الـ tag عند التشغيل اليدوي
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: جلب الكود
+        uses: actions/checkout@v4
+
+      - name: تحديد رقم النسخة وهل هننشر Release ولا لأ
+        id: ver
+        shell: pwsh
+        run: |
+          $publish = 'false'
+          $version = ''
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $version = $env:GITHUB_REF -replace '^refs/tags/v', ''
+            $publish = 'true'
+          } elseif ('${{ inputs.version }}' -ne '') {
+            $version = '${{ inputs.version }}'.Trim() -replace '^v', ''
+            $publish = 'true'
+          } else {
+            $version = "1.0-dev.$($env:GITHUB_SHA.Substring(0,7))"
+          }
+          if ($publish -eq 'true' -and $version -notmatch '^\d+\.\d+\.\d+$') {
+            Write-Error "رقم النسخة لازم يكون بصيغة 1.1.0 — اللي وصل: $version"
+            exit 1
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "publish=$publish" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Version: $version / Publish release: $publish"
+
+      - name: تثبيت Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: تثبيت المكتبات (نفس اللي في build.bat)
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade pyinstaller requests yt-dlp pystray pillow pysocks arabic-reshaper python-bidi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: جلب ffmpeg عشان يتضمّن جوه الـ exe
+        shell: pwsh
+        run: |
+          # نفس مصدر Gyan اللي winget بيجيب منه ffmpeg على جهاز أيمن
+          Invoke-WebRequest -Uri 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip
+          Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg-extract -Force
+          $ff = Get-ChildItem -Path ffmpeg-extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ff) { Write-Error 'ffmpeg.exe not found in the downloaded zip'; exit 1 }
+          Copy-Item $ff.FullName -Destination .\ffmpeg.exe -Force
+          .\ffmpeg.exe -version | Select-Object -First 1
+
+      - name: بناء MiniIDM.exe بـ PyInstaller
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean downloader.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path dist\MiniIDM.exe)) { Write-Error 'dist\MiniIDM.exe was not produced'; exit 1 }
+          Get-Item dist\MiniIDM.exe | Select-Object Name, Length
+
+      - name: تثبيت Inno Setup 6
+        shell: pwsh
+        run: |
+          # installer.iss معمول لـ Inno Setup 6 (مش 7) — بنثبّت 6.7.4 بالظبط
+          Invoke-WebRequest -Uri 'https://files.jrsoftware.org/is/6/innosetup-6.7.4.exe' -OutFile innosetup.exe
+          Start-Process -FilePath .\innosetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            Write-Error 'Inno Setup 6 ISCC.exe not found after install'; exit 1
+          }
+
+      - name: بناء ملف الـ Setup برقم النسخة
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path installer\MiniIDM-Setup.exe)) { Write-Error 'installer\MiniIDM-Setup.exe was not produced'; exit 1 }
+          # نسخة باسم فيه رقم النسخة عشان ملف الـ Release يبقى واضح
+          Copy-Item installer\MiniIDM-Setup.exe "MiniIDM-${{ steps.ver.outputs.version }}-windows-setup.exe" -Force
+          Get-Item installer\MiniIDM-Setup.exe | Select-Object Name, Length
+
+      - name: رفع الناتج كـ artifact (ينزل من تبويب Actions)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiniIDM-windows-${{ steps.ver.outputs.version }}
+          path: |
+            installer/MiniIDM-Setup.exe
+            dist/MiniIDM.exe
+          if-no-files-found: error
+
+      - name: نشر Release برقم النسخة (عند tag أو تشغيل يدوي برقم نسخة بس)
+        if: steps.ver.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Mini IDM v${{ steps.ver.outputs.version }}
+          files: MiniIDM-${{ steps.ver.outputs.version }}-windows-setup.exe
+          fail_on_unmatched_files: true
+          body: |
+            ## Mini IDM v${{ steps.ver.outputs.version }} — نسخة ويندوز
+
+            نزّل ملف `MiniIDM-${{ steps.ver.outputs.version }}-windows-setup.exe` وثبّته زي أي برنامج ويندوز.
+            المثبّت بيحط البرنامج ومجلد إضافة المتصفح (extension) مع بعض.
+
+            بعد التثبيت، ركّب الإضافة مرة واحدة: افتح `chrome://extensions` (أو `brave://extensions` / `edge://extensions`)، فعّل Developer mode، دوس Load unpacked واختار مجلد `extension` اللي جوه مجلد تثبيت Mini IDM.
+
+            لو ويندوز حذّرك إن الناشر غير معروف (SmartScreen)، دوس **More info** وبعدين **Run anyway** — ده طبيعي لبرنامج معمول في البيت ومش موقّع رقمياً.
