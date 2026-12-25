@@ -27,7 +27,7 @@ function check(name, condition) {
 // ---------- manifest / permission surface ----------
 const manifest = JSON.parse(
   fs.readFileSync(path.join(ROOT, 'extension', 'manifest.json'), 'utf8'));
-check('manifest version is 1.10', manifest.version === '1.10');
+check('manifest version is 1.11', manifest.version === '1.11');
 check('content script runs in all frames (embedded players)',
   manifest.content_scripts[0].all_frames === true);
 check('about:blank frames stay excluded (match_about_blank default)',
@@ -128,6 +128,18 @@ const clickWait = () => new Promise((resolve) => setTimeout(resolve, 360));
     addCall[2].method === 'POST' &&
     hasHeader(addCall[2]) &&
     JSON.parse(addCall[2].body).url === 'https://example.invalid/a.zip');
+
+  // ----- pairing token (1.11): saved once, sent with every call -----
+  res = await env.sendMessage(
+    { type: 'mini-idm-set-token', token: 'secret-pairing-code' });
+  check('set-token stores the pairing code',
+    env.storage.miniIdmToken === 'secret-pairing-code');
+  env.calls.length = 0;
+  await env.sendMessage({ type: 'mini-idm-add', url: 'https://example.invalid/b.zip' });
+  const pairedCall = env.fetchCalls().find((c) => c[1].endsWith('/add'));
+  check('paired calls carry X-MiniIDM-Token',
+    Boolean(pairedCall) &&
+    pairedCall[2].headers['X-MiniIDM-Token'] === 'secret-pairing-code');
 
   env.calls.length = 0;
   await env.sendMessage({ type: 'mini-idm-open', url: 'https://example.invalid/watch' });
@@ -255,6 +267,11 @@ const clickWait = () => new Promise((resolve) => setTimeout(resolve, 360));
       click: null,
       addEventListener: (e, fn) => { elements['save-port'].click = fn; },
     },
+    token: { value: '' },
+    'save-token': {
+      click: null,
+      addEventListener: (e, fn) => { elements['save-token'].click = fn; },
+    },
   };
   const popupContext = vm.createContext({
     document: { getElementById: (id) => elements[id] },
@@ -264,9 +281,9 @@ const clickWait = () => new Promise((resolve) => setTimeout(resolve, 360));
         sendMessage: (message, callback) => {
           popupMessages.push(message);
           if (message.type === 'mini-idm-status') {
-            callback({ ok: true, port: 8766, username: 'Ayman khalil' });
+            callback({ ok: true, port: 8766, username: 'Ayman khalil', paired: true });
           } else if (message.type === 'mini-idm-set-port') {
-            callback({ ok: true, port: message.port, username: 'Ayman khalil' });
+            callback({ ok: true, port: message.port, username: 'Ayman khalil', paired: true });
           } else {
             callback({ ok: true, message: 'ok' });
           }

@@ -18,9 +18,28 @@
   const PORT_MIN = 8765;
   const PORT_MAX = 8779;
   const STORAGE_KEY = "miniIdmPort";
-  // الهيدر الخاص اللي البرنامج بيطلبه في كل طلب (من الإصدار 1.6):
-  // صفحات الويب ما تقدرش تبعته، فمفيش موقع يقدر يكلم البرنامج.
+  const TOKEN_KEY = "miniIdmToken";
+  // الهيدر الخاص اللي البرنامج بيطلبه في كل طلب: صفحات الويب ما
+  // تقدرش تبعته، فمفيش موقع يقدر يكلم البرنامج. وفوقه كود ربط
+  // سرّي (من الإصدار 1.11) بيتلصق مرة واحدة في نافذة الإضافة من
+  // قائمة «الملف ← ربط الإضافة» في البرنامج، وبيتبعت مع كل عملية.
   const CLIENT_HEADERS = { "X-MiniIDM-Client": "extension" };
+  let pairingToken = "";
+
+  async function loadToken() {
+    try {
+      const data = await chrome.storage.local.get(TOKEN_KEY);
+      pairingToken = (data && data[TOKEN_KEY]) || "";
+    } catch (e) { pairingToken = ""; }
+    return pairingToken;
+  }
+
+  async function authHeaders() {
+    if (!pairingToken) await loadToken();
+    return pairingToken
+      ? { ...CLIENT_HEADERS, "X-MiniIDM-Token": pairingToken }
+      : { ...CLIENT_HEADERS };
+  }
   const FILE_EXTS = [".mp4", ".mp3", ".mkv", ".webm", ".avi", ".mov",
                      ".m4v", ".wmv", ".flv", ".ts", ".mts", ".zip",
                      ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2",
@@ -106,10 +125,11 @@
   async function pingPort(port) {
     try {
       const res = await fetch(`http://127.0.0.1:${port}/ping`,
-        { headers: CLIENT_HEADERS, signal: AbortSignal.timeout(600) });
+        { headers: await authHeaders(), signal: AbortSignal.timeout(600) });
       const data = await res.json();
       if (data && data.ok && data.app === "Mini IDM") {
-        return { port, username: data.username || "" };
+        return { port, username: data.username || "",
+                 paired: !!data.paired };
       }
     } catch (e) {}
     return null;
@@ -151,9 +171,10 @@
   }
 
   async function apiFetch(path, options) {
+    const headers = await authHeaders();
     const doFetch = (port) => fetch(`http://127.0.0.1:${port}${path}`, {
       ...options,
-      headers: { ...CLIENT_HEADERS, ...(options.headers || {}) },
+      headers: { ...headers, ...(options.headers || {}) },
     });
     let port = await resolvePort();
     if (!port) return null;
@@ -183,6 +204,7 @@
       ok: port !== null,
       port,
       username: resolvedInfo ? resolvedInfo.username : "",
+      paired: !!(resolvedInfo && resolvedInfo.paired),
     };
   }
 
@@ -257,6 +279,18 @@
     }
     if (message.type === "mini-idm-set-port") {
       setManualPort(message.port).then((status) => sendResponse(status));
+      return true;
+    }
+    if (message.type === "mini-idm-set-token") {
+      (async () => {
+        pairingToken = String(message.token || "").trim();
+        try {
+          await chrome.storage.local.set({ [TOKEN_KEY]: pairingToken });
+        } catch (e) {}
+        resolvedPort = null;
+        resolvedInfo = null;
+        sendResponse(await appStatus());
+      })();
       return true;
     }
   });

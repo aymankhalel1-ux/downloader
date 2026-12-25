@@ -21,6 +21,7 @@ from support import Checker, load_downloader, make_app
 dl = load_downloader()
 check = Checker()
 HDR = {"X-MiniIDM-Client": "extension"}
+# كود الربط بيتولد مع إنشاء البرنامج وبيتقرأ وقت الـ ping الفعلي
 ME = dl._current_username()
 
 # ---------- _already_running decision (mocked ping/show) ----------
@@ -117,8 +118,12 @@ for port in (8765, 8766):
 
 
 def ping(port):
+    headers = dict(HDR)
+    token = dl._load_pairing_token()
+    if token:
+        headers["X-MiniIDM-Token"] = token
     req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/ping", headers=HDR)
+        f"http://127.0.0.1:{port}/ping", headers=headers)
     with urllib.request.urlopen(req, timeout=5) as resp:
         return resp.status, json.loads(resp.read().decode("utf-8"))
 

@@ -1,9 +1,14 @@
 import getpass
+import hashlib
+import hmac
 import http.server
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -15,7 +20,35 @@ import zipfile
 from tkinter import ttk, filedialog, messagebox
 from concurrent.futures import ThreadPoolExecutor
 import requests
-import yt_dlp
+
+
+def _yt_dlp_update_dir():
+    """مجلد نسخة yt-dlp المحدّثة في بيانات المستخدم.
+
+    النسخة المثبتة (exe/.deb) فيها yt-dlp مدمجة وقت البناء وبتقدم مع
+    الوقت، فالتحديث التلقائي بينزّل نسخة أحدث هنا، وعند بدء البرنامج
+    بنحط المجلد ده قبل النسخة المدمجة في مسار البحث فيشتغل الجديد."""
+    return os.path.join(os.path.expanduser("~"), ".miniidm", "yt-dlp-update")
+
+
+def _activate_updated_yt_dlp():
+    """يفعّل نسخة yt-dlp المحدّثة لو موجودة وسليمة الشكل.
+
+    لازم يتنادى قبل import yt_dlp. لو النسخة المحدّثة ناقصة أو بايظة
+    بنتجاهلها وبتشتغل المدمجة عادي — التحديث ما يعطّلش البرنامج."""
+    try:
+        update_dir = _yt_dlp_update_dir()
+        if os.path.isfile(os.path.join(update_dir, "yt_dlp", "__init__.py")) \
+                and update_dir not in sys.path:
+            sys.path.insert(0, update_dir)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+_activate_updated_yt_dlp()
+import yt_dlp  # noqa: E402
 
 # أيقونة جنب الساعة (System Tray) — اختيارية: لو المكتبة مش موجودة
 # البرنامج بيشتغل عادي بس قفل النافذة بيقفل البرنامج خالص
@@ -192,6 +225,57 @@ _STRINGS = {
     "listener_rejected": {"ar": "طلب مرفوض — المستمع ده للإضافة بس",
                           "en": "Request rejected — this listener is for "
                                 "the extension only"},
+    "pairing_required": {
+        "ar": "الإضافة مش مربوطة بالبرنامج لسه — افتح Mini IDM ← "
+              "الملف ← ربط الإضافة، وانسخ كود الربط والصقه في نافذة "
+              "الإضافة مرة واحدة",
+        "en": "The extension is not paired with the app yet — open "
+              "Mini IDM → File → Pair extension, copy the pairing code "
+              "and paste it into the extension popup once"},
+    "pairing_menu": {"ar": "ربط الإضافة (كود الربط)",
+                     "en": "Pair extension (pairing code)"},
+    "pairing_title": {"ar": "ربط إضافة المتصفح",
+                      "en": "Pair the browser extension"},
+    "pairing_text": {
+        "ar": "انسخ كود الربط ده والصقه مرة واحدة في نافذة إضافة "
+              "Mini IDM في المتصفح (خانة «كود الربط») ودوس حفظ.\n"
+              "الكود ده سرّي وخاص بحسابك — ما تبعتوش لحد.\n"
+              "لو عملت كود جديد، الإضافة هتحتاج الربط من تاني.",
+        "en": "Copy this pairing code and paste it once into the "
+              "Mini IDM extension popup (the “Pairing code” field), "
+              "then press Save.\nThis code is secret and personal — "
+              "do not share it.\nGenerating a new code means pairing "
+              "the extension again."},
+    "pairing_copy": {"ar": "📋 نسخ الكود", "en": "📋 Copy code"},
+    "pairing_copied": {"ar": "اتنسخ كود الربط ✅ الصقه في نافذة الإضافة",
+                       "en": "Pairing code copied ✅ Paste it into the "
+                             "extension popup"},
+    "pairing_regen": {"ar": "عمل كود جديد", "en": "Generate a new code"},
+    "pairing_regen_confirm": {
+        "ar": "عمل كود جديد هيقطع ربط الإضافة الحالي، وهتحتاج تلصق "
+              "الكود الجديد فيها. أكمل؟",
+        "en": "A new code will disconnect the currently paired "
+              "extension; you will need to paste the new code into "
+              "it. Continue?"},
+    "private_url_blocked": {
+        "ar": "الرابط ده بيوجّه لعنوان داخلي/محلي — اترفض للحماية",
+        "en": "This link points to a private/local address — "
+              "blocked for safety"},
+    "rate_limited": {"ar": "طلبات كتير في وقت قصير — استنى لحظة وجرّب تاني",
+                     "en": "Too many requests in a short time — wait a "
+                           "moment and try again"},
+    "ytdlp_update_menu": {"ar": "تحديث yt-dlp تلقائياً",
+                          "en": "Update yt-dlp automatically"},
+    "ytdlp_updated": {
+        "ar": "اتحدّث yt-dlp لنسخة {version} ✅ هيشتغل من المرة الجاية "
+              "اللي تفتح فيها البرنامج",
+        "en": "yt-dlp updated to {version} ✅ It will take effect the "
+              "next time you open the app"},
+    "ytdlp_update_failed": {
+        "ar": "ما قدرناش نحدّث yt-dlp دلوقتي — هنحاول تاني بعدين، "
+              "والتحميل شغال بالنسخة الحالية",
+        "en": "Could not update yt-dlp now — we will retry later; "
+              "downloads keep working with the current version"},
     "post_only": {"ar": "العملية دي POST بس",
                   "en": "This operation is POST only"},
     "unknown_path": {"ar": "مسار غير معروف", "en": "Unknown path"},
@@ -620,14 +704,40 @@ def _current_username():
         return (os.environ.get("USERNAME") or os.environ.get("USER") or "")
 
 
+def _state_file_path():
+    return os.path.join(os.path.expanduser("~"), ".miniidm_state.json")
+
+
+def _load_pairing_token():
+    """كود ربط الإضافة المحفوظ لحساب المستخدم ده، أو "" لو لسه ما اتعملش.
+
+    الكود سرّي عشوائي لكل حساب: الإضافة بتبعته مع كل طلب، وأي برنامج
+    أو صفحة ما تعرفوش ما تقدرش تكلّم المستمع المحلي. بيتحفظ في ملف
+    حالة المستخدم نفسه (~/.miniidm_state.json)."""
+    try:
+        with open(_state_file_path(), "r", encoding="utf-8") as f:
+            state = json.load(f)
+        token = state.get("pairing_token") if isinstance(state, dict) else ""
+        return token if isinstance(token, str) else ""
+    except Exception:
+        return ""
+
+
 def _ping_instance(port, timeout=0.4):
     """يسأل منفذاً محلياً: إنت Mini IDM؟ ويرجع بيانات التعريف
-    (ok/app/username/port) أو None لو مفيش رد صالح."""
+    (ok/app/username/port) أو None لو مفيش رد صالح.
+
+    بنبعت كود الربط بتاع حسابنا: النسخة اللي في نفس الحساب بس هي اللي
+    هتعرّف نفسها باسم المستخدم، ونسخة حساب تاني (كودها مختلف) هترد
+    من غير اسم فنتجاهلها — كده حسابين ويندوز يفضلوا مستقلين."""
     try:
         import urllib.request
+        headers = {"X-MiniIDM-Client": "extension"}
+        token = _load_pairing_token()
+        if token:
+            headers["X-MiniIDM-Token"] = token
         req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/ping",
-            headers={"X-MiniIDM-Client": "extension"})
+            f"http://127.0.0.1:{port}/ping", headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if isinstance(data, dict) and data.get("ok") \
@@ -635,6 +745,212 @@ def _ping_instance(port, timeout=0.4):
             return data
     except Exception:
         pass
+    return None
+
+
+_BLOCKED_NETWORKS = tuple(ipaddress.ip_network(net) for net in (
+    "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
+    "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+    "255.255.255.255/32", "::1/128", "fc00::/7", "fe80::/10",
+    "ff00::/8", "2001:db8::/32",
+))
+
+
+def _ip_is_private(ip_text):
+    """العنوان ده خاص/محلي/محجوز؟ (مش عنوان إنترنت عام).
+
+    قائمة صريحة بدل is_private الواسعة: نطاقات زي 198.18/15 و
+    100.64/10 بتستخدمها شبكات وبروكسيات DNS شرعية (fake-IP/CGNAT)
+    لتحليل أسماء عامة، وحظرها هيكسر تحميلات عادية."""
+    try:
+        ip = ipaddress.ip_address(str(ip_text).strip("[]"))
+    except ValueError:
+        return False
+    return any(ip.version == net.version and ip in net
+               for net in _BLOCKED_NETWORKS)
+
+
+def _url_points_private(url, resolve_dns=True):
+    """الرابط بيوجّه لعنوان داخلي/محلي؟ حماية SSRF: رابط تحميل جاي من
+    المتصفح ما ينفعش يحوّل البرنامج لنفق يدخل بيه حد على الشبكة
+    الداخلية أو على الجهاز نفسه.
+
+    بنفحص: localhost وأسماء .local، عناوين IP الخاصة حرفياً
+    (127/10/172.16-31/192.168/169.254/::1 وغيرها)، ولو الاسم بيتحل
+    DNS لعنوان خاص. مع بروكسي مضبوط يدوياً التحليل بيحصل عند البروكسي
+    مش عندنا، فالمتصل بيمرر resolve_dns=False وساعتها بنفحص الحرفي بس."""
+    try:
+        parsed = urllib.parse.urlparse(url or "")
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+    except Exception:
+        return False
+    if not host:
+        return False
+    if host in ("localhost",) or host.endswith(".localhost") \
+            or host.endswith(".local") or host.endswith(".internal"):
+        return True
+    if _ip_is_private(host):
+        return True
+    # صيغ IP رقمية مختصرة (127.1 أو رقم واحد) المتصفحات بتفهمها محلي
+    if re.fullmatch(r"[0-9.]+", host):
+        parts = host.split(".")
+        try:
+            if len(parts) == 1:
+                value = int(parts[0])
+                return _ip_is_private(str(ipaddress.IPv4Address(value)))
+            if len(parts) < 4 and all(p.isdigit() for p in parts):
+                return int(parts[0]) in (0, 10, 127) or (
+                    int(parts[0]) == 172 and 16 <= int(parts[1]) <= 31) or (
+                    int(parts[0]) == 192 and int(parts[1]) == 168) or (
+                    int(parts[0]) == 169 and int(parts[1]) == 254)
+        except Exception:
+            return False
+        return False
+    if not resolve_dns:
+        return False
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except Exception:
+        return False  # اسم ما بيتحلش أصلاً — التحميل هيفشل لوحده
+    addresses = {info[4][0] for info in infos if info and info[4]}
+    return bool(addresses) and all(_ip_is_private(a) for a in addresses)
+
+
+class _PathRateLimiter:
+    """حد معدل بسيط لكل مسار في المستمع المحلي: عدد طلبات أقصى في
+    نافذة زمنية، عشان أي حاجة بتخبط على المنفذ ما تزحمش البرنامج.
+    الحدود سخية بما يكفي للاستخدام الطبيعي (فحص المنافذ والاعتراض)."""
+
+    LIMITS = {"/ping": 240, "/add": 60, "/open": 60, "/show": 60}
+    WINDOW = 60.0
+
+    def __init__(self):
+        self._hits = {}
+        self._lock = threading.Lock()
+
+    def allow(self, path, now=None):
+        limit = self.LIMITS.get(path, 60)
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            hits = [t for t in self._hits.get(path, [])
+                    if now - t < self.WINDOW]
+            if len(hits) >= limit:
+                self._hits[path] = hits
+                return False
+            hits.append(now)
+            self._hits[path] = hits
+            return True
+
+
+# ================= تحديث yt-dlp التلقائي =================
+# yt-dlp المدمجة في النسخة المثبتة بتقدم ويوتيوب بيغير، فالبرنامج
+# بيفحص كل 12 ساعة عن نسخة أحدث على PyPI وبينزّلها (wheel رسمية
+# ببصمة SHA-256 متحققة) في مجلد بيانات المستخدم، وبتتفعل من الفتحة
+# الجاية للبرنامج — التحميلات الجارية ما بتتلمسش أبداً.
+YT_DLP_UPDATE_INTERVAL = 12 * 3600
+YT_DLP_PYPI_JSON = "https://pypi.org/pypi/yt-dlp/json"
+
+
+def _version_tuple(version):
+    parts = []
+    for piece in re.split(r"[.\-+_]", str(version or "")):
+        if piece.isdigit():
+            parts.append(int(piece))
+        elif piece:
+            break
+    return tuple(parts) or (0,)
+
+
+def _yt_dlp_current_version():
+    try:
+        from yt_dlp.version import __version__
+        return str(__version__)
+    except Exception:
+        return "0"
+
+
+def _install_yt_dlp_wheel(wheel_bytes, expected_sha256, target_dir=None):
+    """يفك wheel yt-dlp في مجلد التحديث بعد التحقق من البصمة.
+
+    الفك في مجلد مؤقت الأول مع رفض أي مسار بيطلع برّه (zip-slip)،
+    وبعد التأكد إن حزمة yt_dlp موجودة بيتبدل المجلد كله ذرياً قدر
+    الإمكان. بيرجع True لو اتثبتت."""
+    if expected_sha256:
+        digest = hashlib.sha256(wheel_bytes).hexdigest()
+        if not hmac.compare_digest(digest, expected_sha256.lower()):
+            return False
+    target_dir = target_dir or _yt_dlp_update_dir()
+    parent = os.path.dirname(target_dir)
+    staging = target_dir + ".staging"
+    backup = target_dir + ".old"
+    try:
+        os.makedirs(parent, exist_ok=True)
+        shutil.rmtree(staging, ignore_errors=True)
+        os.makedirs(staging)
+        import io
+        with zipfile.ZipFile(io.BytesIO(wheel_bytes)) as archive:
+            for name in archive.namelist():
+                dest = os.path.normpath(os.path.join(staging, name))
+                if not dest.startswith(os.path.normpath(staging) + os.sep):
+                    shutil.rmtree(staging, ignore_errors=True)
+                    return False
+            archive.extractall(staging)
+        if not os.path.isfile(os.path.join(staging, "yt_dlp", "__init__.py")):
+            shutil.rmtree(staging, ignore_errors=True)
+            return False
+        shutil.rmtree(backup, ignore_errors=True)
+        if os.path.isdir(target_dir):
+            os.replace(target_dir, backup)
+        try:
+            os.replace(staging, target_dir)
+        except Exception:
+            if os.path.isdir(backup) and not os.path.isdir(target_dir):
+                os.replace(backup, target_dir)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+        return True
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        return False
+
+
+def _check_yt_dlp_update(fetch_json=None, fetch_bytes=None,
+                         current_version=None, target_dir=None):
+    """يفحص PyPI عن yt-dlp أحدث ويثبته لو موجود.
+
+    بيرجع رقم النسخة الجديدة لو اتثبتت، وNone لو الحالية هي الأحدث
+    أو الفحص/التنزيل فشل (بهدوء — بيتحاول تاني بعدين). fetch_json
+    وfetch_bytes قابلين للحقن في الاختبارات من غير شبكة حقيقية."""
+    if fetch_json is None:
+        def fetch_json(url):
+            resp = requests.get(url, timeout=20)
+            resp.raise_for_status()
+            return resp.json()
+    if fetch_bytes is None:
+        def fetch_bytes(url):
+            resp = requests.get(url, timeout=120)
+            resp.raise_for_status()
+            return resp.content
+    try:
+        data = fetch_json(YT_DLP_PYPI_JSON)
+        latest = str((data.get("info") or {}).get("version") or "")
+        current = current_version or _yt_dlp_current_version()
+        if not latest or _version_tuple(latest) <= _version_tuple(current):
+            return None
+        wheel = None
+        for item in data.get("urls") or []:
+            if str(item.get("filename", "")).endswith(".whl"):
+                wheel = item
+                break
+        if not wheel or not wheel.get("url"):
+            return None
+        sha = ((wheel.get("digests") or {}).get("sha256") or "")
+        content = fetch_bytes(wheel["url"])
+        if _install_yt_dlp_wheel(content, sha, target_dir=target_dir):
+            return latest
+    except Exception:
+        return None
     return None
 
 
@@ -783,6 +1099,13 @@ class DownloadManagerApp:
         self._cookies_browser = ""
         # بروكسي اختياري لكل التحميلات ("" = بدون بروكسي)
         self._proxy = ""
+        # تحديث yt-dlp تلقائياً كل 12 ساعة (بيتفعل من الفتحة الجاية)
+        self._ytdlp_auto_update = True
+        self._ytdlp_last_check = 0.0
+        # كود ربط الإضافة السرّي لحساب المستخدم ده (بيتولد أول مرة
+        # ويتحفظ في ملف الحالة، والمستخدم يلصقه في الإضافة مرة واحدة)
+        self._pairing_token = ""
+        self._rate_limiter_paths = _PathRateLimiter()
 
         # طابور التحميلات: قائمة مهام + موزّع خلفي بيشغّل لحد العدد المختار بالتوازي
         self.jobs = []
@@ -801,11 +1124,16 @@ class DownloadManagerApp:
         self._extension_listener_on = False
         self._listener_port = None  # المنفذ الفعلي بعد الربط (8765 أو بديل)
         self._username = _current_username()
+        # كود الربط لازم يجهز قبل ما المستمع يستقبل أي طلب
+        self._ensure_pairing_token()
         threading.Thread(target=self._start_extension_listener, daemon=True).start()
 
         self._build_ui()
         # استرجاع حالة النافذة والقايمة من آخر مرة (الحجم، التكبير، إخفاء القايمة)
         saved_state = self._apply_saved_state()
+        # فحص تحديث yt-dlp في الخلفية (كل 12 ساعة، بيتفعل الفتحة الجاية)
+        threading.Thread(target=self._ytdlp_update_worker,
+                         daemon=True).start()
         # مجلدات التصنيفات تبان من أول ما البرنامج يفتح (زي IDM)
         self._ensure_category_folders()
         # استرجاع قائمة التحميلات من الجلسة اللي فاتت — اللي ما كملش
@@ -878,6 +1206,17 @@ class DownloadManagerApp:
             command=lambda: self._set_language("en"))
         file_menu.add_cascade(label=_disp(_tr("language_menu")),
                               menu=language_menu)
+        # ربط الإضافة بكود سرّي (مرة واحدة في كل متصفح/حساب)
+        file_menu.add_command(
+            label=_disp(_tr("pairing_menu")),
+            command=self._show_pairing_dialog)
+        # تحديث yt-dlp تلقائياً (بيتفعل من الفتحة الجاية)
+        self._ytdlp_update_var = tk.BooleanVar(
+            value=self._ytdlp_auto_update)
+        file_menu.add_checkbutton(
+            label=_disp(_tr("ytdlp_update_menu")),
+            variable=self._ytdlp_update_var,
+            command=self._on_ytdlp_update_changed)
         file_menu.add_separator()
         file_menu.add_command(label=_disp(_tr("exit_app")), command=self._exit_app)
         menubar.add_cascade(label=_disp(_tr("file_menu")), menu=file_menu)
@@ -1638,6 +1977,14 @@ class DownloadManagerApp:
                     return None
             except Exception:
                 return None
+        # تحويلة لعنوان داخلي/محلي = رفض (SSRF عبر redirect)
+        if response.url and response.url != url \
+                and self._url_blocked_private(response.url):
+            try:
+                response.close()
+            except Exception:
+                pass
+            return None
         try:
             headers = response.headers
             total = 0
@@ -1733,6 +2080,8 @@ class DownloadManagerApp:
         قبل فحص أداة الفيديو — صفحات الفيديو text/html بتفضل تروح للميديا."""
         url = job["url"]
         job.pop("_probe", None)
+        if self._url_blocked_private(url):
+            raise RuntimeError(_tr("private_url_blocked"))
         if self._looks_like_direct_file(url):
             self._download_direct_file(job)
         elif self.is_youtube_url(url):
@@ -1749,6 +2098,56 @@ class DownloadManagerApp:
 
     # ================= إضافة المتصفح =================
     EXTENSION_PORT = EXTENSION_PORT_MIN   # أول منفذ بنجرّبه (127.0.0.1 بس)
+
+    def _ensure_pairing_token(self):
+        """يجيب كود ربط الإضافة لحساب المستخدم ده، ويولّده أول مرة.
+
+        الكود عشوائي طويل وبيتحفظ في ملف حالة المستخدم (صلاحيات
+        مقيدة)، فكل حساب ويندوز له كوده المستقل ونسخته المستقلة."""
+        token = _load_pairing_token()
+        if not token or len(token) < 24:
+            token = secrets.token_urlsafe(32)
+            self._update_state(pairing_token=token)
+        self._pairing_token = token
+        return token
+
+    def _regenerate_pairing_token(self):
+        self._pairing_token = secrets.token_urlsafe(32)
+        self._update_state(pairing_token=self._pairing_token)
+        return self._pairing_token
+
+    def _show_pairing_dialog(self):
+        """نافذة كود الربط: المستخدم ينسخه ويلصقه في الإضافة مرة واحدة."""
+        win = tk.Toplevel(self.root)
+        win.title(_disp(_tr("pairing_title")))
+        ttk.Label(win, text=_disp(_tr("pairing_text")),
+                  justify="left").pack(padx=15, pady=(12, 8), anchor="w")
+        code_var = tk.StringVar(value=self._pairing_token)
+        entry = ttk.Entry(win, textvariable=code_var, width=52,
+                          state="readonly", justify="center")
+        entry.pack(padx=15, pady=4, fill="x")
+
+        def _copy():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(code_var.get())
+            self.update_status(_tr("pairing_copied"), 0)
+
+        def _regen():
+            if messagebox.askyesno(
+                    _disp(_tr("pairing_title")),
+                    _disp(_tr("pairing_regen_confirm")), parent=win):
+                code_var.set(self._regenerate_pairing_token())
+
+        btns = ttk.Frame(win)
+        btns.pack(pady=12)
+        ttk.Button(btns, text=_disp(_tr("pairing_copy")),
+                   command=_copy).pack(side="left", padx=5)
+        ttk.Button(btns, text=_disp(_tr("pairing_regen")),
+                   command=_regen).pack(side="left", padx=5)
+        ttk.Button(btns, text=_disp(_tr("cancel")),
+                   command=win.destroy).pack(side="left", padx=5)
+        win.transient(self.root)
+        win.grab_set()
 
     def _start_extension_listener(self):
         """سيرفر محلي صغير: الإضافة بتبعت رابط فيديو/ملف فيتضاف للطابور.
@@ -1777,20 +2176,67 @@ class DownloadManagerApp:
                         return False
                 return True
 
-            def _authorized(self):
-                """التحقق الأساسي من المستمع المحلي: كل طلب لازم يبعت
-                الهيدر الخاص X-MiniIDM-Client: extension — صفحات الويب
-                ما تقدرش تبعت هيدر خاص زي ده من غير إذن CORS من
-                البرنامج نفسه (وإحنا ما بنديش الإذن ده)، وأي أداة
-                محلية ما تعرفش الهيدر بتترفض. فوق كده فحص الـ
-                Origin/Referer طبقة إضافية."""
-                client = (self.headers.get("X-MiniIDM-Client") or "").strip()
-                return client == "extension" and self._origin_allowed()
+            def _host_allowed(self):
+                """فحص Host ضد DNS rebinding: الطلب لازم يكون موجّه
+                لعنواننا المحلي نفسه (127.0.0.1/localhost) وبالمنفذ
+                اللي بنسمع عليه — أي دومين بيوجّه لينا بيترفض."""
+                host = (self.headers.get("Host") or "").strip().lower()
+                if not host:
+                    return False
+                try:
+                    parsed = urllib.parse.urlparse("//" + host)
+                    hostname = (parsed.hostname or "").rstrip(".")
+                    port = parsed.port
+                except Exception:
+                    return False
+                if hostname not in ("127.0.0.1", "localhost", "::1"):
+                    return False
+                return port is None or port == app._listener_port
 
-            def _reject_unauthorized(self):
+            def _token_ok(self):
+                """كود الربط السرّي بتاع حساب المستخدم ده وصل صح؟"""
+                sent = (self.headers.get("X-MiniIDM-Token") or "").strip()
+                return bool(sent and app._pairing_token) and \
+                    hmac.compare_digest(sent, app._pairing_token)
+
+            def _authorized(self, require_token=True):
+                """التحقق من المستمع المحلي، طبقات فوق بعض:
+                1) Host لازم يكون عنواننا المحلي (ضد DNS rebinding).
+                2) الهيدر الخاص X-MiniIDM-Client: extension — صفحات
+                   الويب ما تقدرش تبعته من غير إذن CORS مننا.
+                3) فحص Origin/Referer.
+                4) كود الربط السرّي (لأي عملية بتغيّر حالة البرنامج).
+                الـ ping بس بيعدي من غير كود عشان الإضافة تكتشف
+                البرنامج قبل الربط، ورده من غير كود ما فيهوش اسم
+                المستخدم ولا أي معلومة حساسة."""
+                client = (self.headers.get("X-MiniIDM-Client") or "").strip()
+                if client != "extension" or not self._host_allowed() \
+                        or not self._origin_allowed():
+                    return False
+                return self._token_ok() if require_token else True
+
+            def _reject_unauthorized(self, pairing=False):
                 self._send_json(
-                    {"ok": False,
-                     "message": _tr("listener_rejected")}, 403)
+                    {"ok": False, "pairing_required": bool(pairing),
+                     "message": _tr("pairing_required" if pairing
+                                    else "listener_rejected")}, 403)
+
+            def _gate(self, path, require_token=True):
+                """بوابة كل طلب: حد المعدل الأول، وبعدين التحقق.
+                بيرجع True لو الطلب يكمل، وFalse لو اترفض واترد عليه."""
+                if not app._rate_limiter_paths.allow(path):
+                    self._send_json(
+                        {"ok": False, "message": _tr("rate_limited")}, 429)
+                    return False
+                if not self._authorized(require_token=require_token):
+                    # لو المشكلة كود الربط بس، نقول للمستخدم يعمل إيه
+                    # بدل رفض صامت: الهيدر والـ Host والـ Origin تمام
+                    # والكود ناقص/غلط = الإضافة مش مربوطة لسه
+                    pairing = require_token and not self._token_ok() and \
+                        self._authorized(require_token=False)
+                    self._reject_unauthorized(pairing=pairing)
+                    return False
+                return True
 
             def _request_url(self, parsed):
                 """رابط التحميل من جسم POST (JSON أو فورم) أو من
@@ -1832,23 +2278,27 @@ class DownloadManagerApp:
                     pass  # الإضافة قفلت الاتصال قبل ما تقرأ الرد — مش مشكلة
 
             def _ping_payload(self):
-                # تعريف النسخة دي: اسم البرنامج + حساب ويندوز + المنفذ —
-                # الإضافة وفحص النسخة الواحدة بيستخدموه عشان يميّزوا
-                # نسخة الحساب ده عن نسخة حساب تاني على نفس الجهاز.
+                # تعريف النسخة دي للإضافة وفحص النسخة الواحدة. اسم
+                # المستخدم ما بيظهرش غير للي معاه كود الربط الصح —
+                # قبل الربط الرد بيقول بس إن البرنامج موجود ولسه
+                # محتاج ربط، من غير أي معلومة عن الحساب.
+                paired = self._token_ok()
                 return {"ok": True, "app": "Mini IDM",
-                        "username": app._username,
+                        "username": app._username if paired else "",
+                        "paired": paired,
                         "port": app._listener_port}
 
             def do_GET(self):
-                # GET للـ ping بس (فحص إن البرنامج شغال) وبالهيدر الخاص.
-                # العمليات اللي بتغيّر حالة البرنامج (/add و/open و/show)
-                # POST بس — GET عليها بيترفض 405.
-                if not self._authorized():
-                    self._reject_unauthorized()
-                    return
+                # GET للـ ping بس (فحص إن البرنامج شغال). العمليات اللي
+                # بتغيّر حالة البرنامج (/add و/open و/show) POST بس
+                # وبكود الربط — GET عليها بيترفض 405.
                 parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/ping":
+                    if not self._gate("/ping", require_token=False):
+                        return
                     self._send_json(self._ping_payload())
+                    return
+                if not self._gate(parsed.path):
                     return
                 if parsed.path in ("/add", "/open", "/show"):
                     self._send_json(
@@ -1858,12 +2308,13 @@ class DownloadManagerApp:
                 self._send_json({"ok": False, "message": _tr("unknown_path")}, 404)
 
             def do_POST(self):
-                if not self._authorized():
-                    self._reject_unauthorized()
-                    return
                 parsed = urllib.parse.urlparse(self.path)
                 if parsed.path == "/ping":
+                    if not self._gate("/ping", require_token=False):
+                        return
                     self._send_json(self._ping_payload())
+                    return
+                if not self._gate(parsed.path):
                     return
                 if parsed.path == "/add":
                     ok, msg = app._extension_add_url(self._request_url(parsed))
@@ -1911,6 +2362,12 @@ class DownloadManagerApp:
         finally:
             self._extension_listener_on = False
 
+    def _url_blocked_private(self, url):
+        """رابط بيوجّه لعنوان داخلي/محلي؟ مع بروكسي مضبوط يدوياً
+        التحليل بيحصل عند البروكسي، فبنفحص العناوين الحرفية بس
+        عشان ما نكسرش تحميلات شرعية ماشية عبر البروكسي."""
+        return _url_points_private(url, resolve_dns=not self._proxy)
+
     def _extension_add_url(self, url):
         """يضيف رابط جاي من إضافة المتصفح — مع رفض الروابط الغلط والمكررة.
         الملف المباشر بيتضاف للطابور على طول، أما الفيديو فالرابط بس يروح
@@ -1918,6 +2375,8 @@ class DownloadManagerApp:
         بدء التحميل — من غير تحميل أوتوماتيك."""
         if not url or not (url.startswith("http://") or url.startswith("https://")):
             return False, _tr("invalid_link")
+        if self._url_blocked_private(url):
+            return False, _tr("private_url_blocked")
         with self._queue_lock:
             for job in self.jobs:
                 if (not job["removed"] and job["url"] == url
@@ -1936,6 +2395,8 @@ class DownloadManagerApp:
         لو الرابط موجود في الطابور أصلاً بيرفضه عشان ما يتضافش مرتين."""
         if not url or not (url.startswith("http://") or url.startswith("https://")):
             return False, _tr("invalid_link")
+        if self._url_blocked_private(url):
+            return False, _tr("private_url_blocked")
         with self._queue_lock:
             for job in self.jobs:
                 if (not job["removed"] and job["url"] == url
@@ -2276,6 +2737,37 @@ class DownloadManagerApp:
             _tr("start_min_on") if self._start_minimized
             else _tr("start_min_off"), 0)
 
+    def _on_ytdlp_update_changed(self):
+        self._ytdlp_auto_update = bool(self._ytdlp_update_var.get())
+        self._update_state(ytdlp_auto_update=self._ytdlp_auto_update)
+        if self._ytdlp_auto_update:
+            # فعّله دلوقتي: فحص فوري في الخلفية بدل انتظار 12 ساعة
+            self._ytdlp_last_check = 0.0
+            threading.Thread(target=self._ytdlp_update_worker,
+                             daemon=True).start()
+
+    def _ytdlp_update_worker(self):
+        """فحص تحديث yt-dlp في الخلفية كل 12 ساعة.
+
+        التحديث بينزل في مجلد بيانات المستخدم وبيتفعل من الفتحة
+        الجاية، فالتحميلات الجارية ما بتتأثرش أبداً. الفشل صامت
+        تقريباً: رسالة حالة هادية وهنحاول في الفحص الجاي."""
+        while True:
+            if self._ytdlp_auto_update:
+                now = time.time()
+                if now - self._ytdlp_last_check >= YT_DLP_UPDATE_INTERVAL:
+                    self._ytdlp_last_check = now
+                    self._update_state(ytdlp_last_check=now)
+                    new_version = _check_yt_dlp_update()
+                    if new_version:
+                        try:
+                            self.root.after(
+                                0, lambda v=new_version: self.update_status(
+                                    _tr("ytdlp_updated", version=v), 0))
+                        except Exception:
+                            pass
+            time.sleep(3600)  # نصحى كل ساعة نشوف عدى 12 ساعة ولا لأ
+
     def _on_auto_extract_changed(self):
         self._auto_extract = bool(self.auto_extract_var.get())
         self._save_window_state()
@@ -2482,6 +2974,9 @@ class DownloadManagerApp:
         أصلاً في القائمة، ويرجع (اتضاف كام، اتخطى كام)."""
         added = skipped = 0
         for url in urls:
+            if self._url_blocked_private(url):
+                skipped += 1  # رابط داخلي/محلي — مرفوض للحماية
+                continue
             with self._queue_lock:
                 duplicate = any(
                     not j["removed"] and j["url"] == url
@@ -2541,7 +3036,7 @@ class DownloadManagerApp:
         win.grab_set()
 
     def _state_path(self):
-        return os.path.join(os.path.expanduser("~"), ".miniidm_state.json")
+        return _state_file_path()
 
     def _load_window_state(self):
         try:
@@ -2562,7 +3057,17 @@ class DownloadManagerApp:
                 tmp = self._state_path() + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(state, f, ensure_ascii=False)
+                # ملف الحالة فيه كود الربط السرّي وروابط التحميل —
+                # نقيد صلاحياته على صاحبه قدر الإمكان (لينكس/ماك)
+                try:
+                    os.chmod(tmp, 0o600)
+                except Exception:
+                    pass
                 os.replace(tmp, self._state_path())
+                try:
+                    os.chmod(self._state_path(), 0o600)
+                except Exception:
+                    pass
             except Exception:
                 pass
 
@@ -2701,6 +3206,12 @@ class DownloadManagerApp:
             self._proxy = saved["proxy"]
             self.proxy_entry.delete(0, tk.END)
             self.proxy_entry.insert(0, self._proxy)
+        if isinstance(saved.get("ytdlp_auto_update"), bool):
+            self._ytdlp_auto_update = saved["ytdlp_auto_update"]
+            if hasattr(self, "_ytdlp_update_var"):
+                self._ytdlp_update_var.set(self._ytdlp_auto_update)
+        if isinstance(saved.get("ytdlp_last_check"), (int, float)):
+            self._ytdlp_last_check = float(saved["ytdlp_last_check"])
         if saved.get("queue_visible") is False:
             self.queue_tree.pack_forget()
             self.queue_toggle_btn.config(text=_disp(_tr("downloads_list_up")))
@@ -3126,6 +3637,10 @@ class DownloadManagerApp:
             self.url_entry.delete(0, tk.END)
             self._batch_summary(added, skipped, urls)
             return
+        if self._url_blocked_private(url):
+            messagebox.showwarning(
+                _disp(_tr("notice")), _disp(_tr("private_url_blocked")))
+            return
         # الملف المباشر ملهوش جودة — يتحمل على طول
         if self._looks_like_direct_file(url):
             self._new_job(url)
@@ -3545,6 +4060,10 @@ class DownloadManagerApp:
                         url, headers={"Range": f"bytes={start}-{end}"},
                         stream=True, timeout=20, proxies=self._proxies())
                     try:
+                        if response.url and response.url != url \
+                                and self._url_blocked_private(response.url):
+                            abort.set()
+                            raise RuntimeError(_tr("private_url_blocked"))
                         if response.status_code == 200:
                             abort.set()
                             raise RuntimeError("no-range")
@@ -3655,6 +4174,9 @@ class DownloadManagerApp:
         response = requests.get(job["url"], headers=headers, stream=True,
                                 timeout=15, proxies=self._proxies())
         try:
+            if response.url and response.url != job["url"] \
+                    and self._url_blocked_private(response.url):
+                raise RuntimeError(_tr("private_url_blocked"))
             if start_from > 0 and response.status_code != 206:
                 # السيرفر تجاهل الـ Range وبعت الملف كامل — نبدأ من الأول
                 response.close()
@@ -3733,9 +4255,13 @@ def _already_running(username=None, ping_fn=None, show_fn=None):
                 show_fn(port)
             else:
                 import urllib.request
+                headers = {"X-MiniIDM-Client": "extension"}
+                token = _load_pairing_token()
+                if token:
+                    headers["X-MiniIDM-Token"] = token
                 req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/show", data=b"",
-                    headers={"X-MiniIDM-Client": "extension"},
+                    headers=headers,
                     method="POST")
                 urllib.request.urlopen(req, timeout=1).read()
         except Exception:

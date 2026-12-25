@@ -36,6 +36,7 @@ def call(method, path, headers=None, body=None):
 
 
 def run_tests(root):
+    HDR["X-MiniIDM-Token"] = app._pairing_token
     check.check("GET /ping without header -> 403", call("GET", "/ping")[0] == 403)
     check.check("GET /ping wrong header -> 403", call("GET", "/ping", WRONG)[0] == 403)
     status, data = call("GET", "/ping", HDR)
@@ -44,9 +45,65 @@ def run_tests(root):
         status == 200 and data.get("ok") and data.get("app") == "Mini IDM",
     )
     check.check(
-        "GET /ping identifies instance (username + port)",
+        "GET /ping with pairing token identifies instance",
         data.get("username") == dl._current_username()
-        and data.get("port") == 8765,
+        and data.get("port") == 8765 and data.get("paired") is True,
+    )
+    status, data = call("GET", "/ping",
+                        {"X-MiniIDM-Client": "extension"})
+    check.check(
+        "GET /ping without token -> discovery only, no username",
+        status == 200 and data.get("paired") is False
+        and not data.get("username"),
+    )
+    status, data = call(
+        "POST", "/add",
+        {"X-MiniIDM-Client": "extension",
+         "Content-Type": "application/json"},
+        json.dumps({"url": "https://example.invalid/a.zip"}).encode())
+    check.check(
+        "POST /add without pairing token -> 403 pairing_required",
+        status == 403 and data.get("pairing_required") is True,
+    )
+    status, data = call(
+        "POST", "/add",
+        {**HDR, "X-MiniIDM-Token": "wrong-token",
+         "Content-Type": "application/json"},
+        json.dumps({"url": "https://example.invalid/a.zip"}).encode())
+    check.check(
+        "POST /add wrong pairing token -> 403 pairing_required",
+        status == 403 and data.get("pairing_required") is True,
+    )
+    check.check(
+        "GET /ping foreign Host -> 403 (DNS rebinding)",
+        call("GET", "/ping", {**HDR, "Host": "evil.example"})[0] == 403,
+    )
+    check.check(
+        "GET /ping Host with wrong port -> 403",
+        call("GET", "/ping", {**HDR, "Host": "127.0.0.1:9999"})[0] == 403,
+    )
+    for private_url in ("http://127.0.0.1:9/x.zip",
+                        "http://192.168.1.5/x.zip",
+                        "http://10.0.0.7/x.zip",
+                        "http://[::1]/x.zip",
+                        "http://localhost/x.zip"):
+        status, data = call(
+            "POST", "/add", {**HDR, "Content-Type": "application/json"},
+            json.dumps({"url": private_url}).encode())
+        check.check(
+            f"POST /add private URL {private_url} -> rejected",
+            status == 200 and not data.get("ok"),
+        )
+    limiter = dl._PathRateLimiter()
+    allowed = [limiter.allow("/add", now=1000.0 + i * 0.01)
+               for i in range(70)]
+    check.check(
+        "rate limiter allows normal burst then blocks",
+        all(allowed[:60]) and not any(allowed[60:]),
+    )
+    check.check(
+        "rate limiter window resets",
+        limiter.allow("/add", now=1000.0 + 61),
     )
     check.check(
         "GET /ping header + web origin -> 403",
@@ -81,7 +138,7 @@ def run_tests(root):
             call("POST", endpoint, {**HDR, **WEB}, b"{}")[0] == 403,
         )
 
-    body = json.dumps({"url": "http://127.0.0.1:9/test-file.zip"}).encode()
+    body = json.dumps({"url": "https://8.8.8.8/test-file.zip"}).encode()
     status, data = call(
         "POST", "/add", {**HDR, "Content-Type": "application/json"}, body
     )
@@ -92,13 +149,13 @@ def run_tests(root):
     check.check("POST /add duplicate -> rejected", status == 200 and not data.get("ok"))
 
     # A direct-file URL avoids any media-site quality fetch in this test.
-    body = json.dumps({"url": "http://127.0.0.1:9/movie.mp4"}).encode()
+    body = json.dumps({"url": "https://8.8.8.8/movie.mp4"}).encode()
     status, data = call(
         "POST", "/open", {**HDR, "Content-Type": "application/json"}, body
     )
     check.check("POST /open -> ok", status == 200 and data.get("ok"))
 
-    status, data = call("POST", "/add?url=http://127.0.0.1:9/other.zip", HDR, b"")
+    status, data = call("POST", "/add?url=https://8.8.8.8/other.zip", HDR, b"")
     check.check("POST /add query fallback -> ok", status == 200 and data.get("ok"))
 
     status, data = call("POST", "/show", HDR, b"")

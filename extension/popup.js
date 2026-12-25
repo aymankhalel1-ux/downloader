@@ -5,6 +5,7 @@
 const statusEl = document.getElementById("status");
 const resultEl = document.getElementById("result");
 const portEl = document.getElementById("port");
+const tokenEl = document.getElementById("token");
 
 function sendMessage(message) {
   return new Promise((resolve) => {
@@ -20,8 +21,15 @@ function sendMessage(message) {
 }
 
 function showStatus(status) {
+  if (status && status.ok && !status.paired) {
+    statusEl.textContent =
+      "البرنامج شغال، بس الإضافة مش مربوطة لسه — الصق كود الربط تحت ودوس حفظ";
+    statusEl.style.color = "orange";
+    if (status.port) portEl.value = status.port;
+    return false;
+  }
   if (status && status.ok) {
-    let text = `متصل ✅ — البرنامج شغال (منفذ ${status.port})`;
+    let text = `متصل ومربوط ✅ — البرنامج شغال (منفذ ${status.port})`;
     if (status.username) text += `\nحساب ويندوز: ${status.username}`;
     statusEl.textContent = text;
     statusEl.style.color = "green";
@@ -67,3 +75,21 @@ document.getElementById("save-port").addEventListener("click", async () => {
 });
 
 refreshStatus();
+
+document.getElementById("save-token").addEventListener("click", async () => {
+  const token = tokenEl.value.trim();
+  if (!token) {
+    resultEl.textContent = "الصق كود الربط الأول (من قائمة الملف ← ربط الإضافة في البرنامج)";
+    return;
+  }
+  const status = await sendMessage({ type: "mini-idm-set-token", token });
+  tokenEl.value = "";
+  if (!status) {
+    resultEl.textContent = "تعذر حفظ كود الربط";
+    return;
+  }
+  showStatus(status);
+  resultEl.textContent = status.paired
+    ? "اتربطت الإضافة بالبرنامج ✅"
+    : "اتحفظ الكود، بس الربط لسه مش شغال — اتأكد إن الكود من نفس حساب ويندوز والبرنامج مفتوح";
+});
