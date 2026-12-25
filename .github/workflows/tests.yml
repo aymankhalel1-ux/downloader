@@ -1,0 +1,66 @@
+# اختبارات Mini IDM التلقائية: بتشتغل مع كل push وكل pull request.
+# الاختبارات محلية بالكامل (سيرفرات على 127.0.0.1 ومحاكاة) ومش بتتصل
+# بأي موقع حقيقي — راجع tests/README.md.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Xvfb عشان اختبارات tkinter تشتغل من غير شاشة،
+      # وpython3-tk بيجيب مكتبات Tcl/Tk اللي tkinter محتاجها.
+      - name: Install Xvfb and Tk libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb python3-tk
+
+      # yt-dlp مش لازم هنا (الاختبارات بتحاكيه في tests/support.py)
+      # وpystray اختياري في البرنامج، فمش بنثبّتهم.
+      # arabic-reshaper وpython-bidi عشان فحوص تشكيل العربي تشتغل
+      # فعلاً بدل ما تتخطى، وpysocks لدعم بروكسي SOCKS.
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install requests arabic-reshaper python-bidi pysocks
+
+      # timeout لكل مجموعة لوحدها: لو اختبار علّق (مثلاً نافذة رسالة
+      # مستنية دوسة) يفشل بسرعة وباسمه بدل ما يعلّق الشغلانة كلها.
+      - name: Run Python tests
+        run: |
+          for f in tests/test_*.py; do
+            echo "===== $f ====="
+            timeout 120 xvfb-run -a python "$f"
+          done
+
+  extension-tests:
+    name: Extension tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run extension tests
+        run: node tests/test_extension.js
